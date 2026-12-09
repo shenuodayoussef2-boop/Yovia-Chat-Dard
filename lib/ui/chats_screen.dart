@@ -1,0 +1,273 @@
+import 'package:flutter/material.dart';
+
+import '../app.dart';
+import '../core/models.dart';
+import 'conversation_screen.dart';
+import 'new_chat_screen.dart';
+import 'settings_screen.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+class ChatsScreen extends StatelessWidget {
+  const ChatsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final chats = state.chats.where((c) => !c.archived).toList();
+    final unreadTotal = chats.fold<int>(0, (sum, c) => sum + c.unread);
+
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _Header(unreadTotal: unreadTotal),
+            ConnectionBanner(online: state.online),
+            Expanded(
+              child: chats.isEmpty
+                  ? _EmptyChats(refreshing: state.refreshing)
+                  : RefreshIndicator(
+                      color: YoviaColors.gold,
+                      backgroundColor: YoviaColors.surface2,
+                      onRefresh: () => state.refreshChats(),
+                      child: ListView.separated(
+                        padding: const EdgeInsets.only(bottom: 96),
+                        itemCount: chats.length,
+                        separatorBuilder: (_, __) => const Divider(
+                          height: 1,
+                          indent: 84,
+                          endIndent: 16,
+                          color: YoviaColors.hair,
+                        ),
+                        itemBuilder: (context, index) => _ChatTile(chat: chats[index]),
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const NewChatScreen()),
+        ),
+        backgroundColor: YoviaColors.gold,
+        foregroundColor: const Color(0xFF1A1508),
+        icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+        label: const Text(
+          'محادثة جديدة',
+          style: TextStyle(fontFamily: kFontFamily, fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+      ),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.unreadTotal});
+
+  final int unreadTotal;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final me = state.me;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: YoviaColors.hair)),
+      ),
+      child: Row(
+        children: [
+          const YoviaMark(size: 36, radius: 10),
+          const SizedBox(width: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'يوفيا',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: YoviaColors.text),
+              ),
+              Text(
+                unreadTotal > 0 ? '$unreadTotal رسالة جديدة' : 'شات',
+                style: const TextStyle(fontSize: 11.5, color: YoviaColors.muted),
+              ),
+            ],
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: 'بحث',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const NewChatScreen()),
+            ),
+            icon: const Icon(Icons.search_rounded, color: YoviaColors.text),
+          ),
+          const SizedBox(width: 2),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
+            child: Avatar(label: me?.displayName ?? '؟', url: me?.avatarUrl, size: 36),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatTile extends StatelessWidget {
+  const _ChatTile({required this.chat});
+
+  final ChatItem chat;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final messages = state.messagesOf(chat.id);
+    final pending = messages.where((m) => m.isPending).length;
+    final last = messages.isNotEmpty ? messages.last : null;
+
+    final preview = pending > 0
+        ? 'بيتبعت…'
+        : (last != null ? previewOf(last) : (chat.lastBody ?? (chat.lastImageUrl != null ? '📷 صورة' : '')));
+
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => ConversationScreen(chatId: chat.id)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Avatar(label: chat.displayName, url: chat.avatarUrl, size: 52, isGroup: chat.isGroup),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          chat.displayName.isEmpty ? 'محادثة' : chat.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: YoviaColors.text,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        formatChatTime(chat.lastAt),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: chat.unread > 0 ? YoviaColors.goldSoft : YoviaColors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      if (pending > 0)
+                        const Padding(
+                          padding: EdgeInsets.only(left: 5),
+                          child: Icon(Icons.schedule_rounded, size: 13, color: YoviaColors.muted),
+                        ),
+                      Expanded(
+                        child: Text(
+                          preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: chat.unread > 0 ? YoviaColors.text : YoviaColors.muted,
+                          ),
+                        ),
+                      ),
+                      if (chat.muted)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 6),
+                          child: Icon(Icons.notifications_off_outlined, size: 15, color: YoviaColors.muted),
+                        ),
+                      if (chat.unread > 0)
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 21),
+                          height: 21,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: chat.muted ? YoviaColors.slate : YoviaColors.gold,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Text(
+                            chat.unread > 99 ? '99+' : '${chat.unread}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: chat.muted ? Colors.white : const Color(0xFF1A1508),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyChats extends StatelessWidget {
+  const _EmptyChats({required this.refreshing});
+
+  final bool refreshing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                color: YoviaColors.surface,
+                shape: BoxShape.circle,
+                border: Border.all(color: YoviaColors.hair),
+              ),
+              child: const Icon(Icons.forum_outlined, size: 40, color: YoviaColors.goldSoft),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'لسه مفيش محادثات',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: YoviaColors.text),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'دور على حد باسمه أو رقمه وابدأ أول محادثة.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: YoviaColors.muted, height: 1.5),
+            ),
+            const SizedBox(height: 20),
+            if (refreshing)
+              const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2, color: YoviaColors.gold),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
