@@ -32,6 +32,14 @@ class ChatsScreen extends StatelessWidget {
             _Header(unreadTotal: unreadTotal),
             if (away) _AwayStrip(until: awayUntil, onStop: () => state.setAwayUntil(null)),
             ConnectionBanner(online: state.online),
+            if (!state.aiNoticeSeen)
+              _AiConsentCard(
+                onEnable: () async {
+                  await state.markAiNoticeSeen();
+                  await state.setAiAuto(true);
+                },
+                onDismiss: () => state.markAiNoticeSeen(),
+              ),
             if (digest != null && !state.digestHidden)
               _DigestCard(text: digest, onClose: state.hideDigest),
             Expanded(
@@ -412,6 +420,50 @@ class _EmptyChats extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AiConsentCard extends StatelessWidget {
+  const _AiConsentCard({required this.onEnable, required this.onDismiss});
+
+  final Future<void> Function() onEnable;
+  final Future<void> Function() onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: YoviaColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: YoviaColors.hair),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'خلي يوفيا يلخص يومك ويرتب محادثاتك؟',
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: YoviaColors.text),
+          ),
+          const SizedBox(height: 5),
+          const Text(
+            'بيتبعت نص آخر رسالة من كل محادثة لسيرفر يوفيا، وأسماء المحادثات للترتيب. مفيش أرقام ولا محتوى تاني. '
+            'تقدر تقفلها في أي وقت من الإعدادات.',
+            style: TextStyle(fontSize: 12, color: YoviaColors.muted, height: 1.5),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              TextButton(onPressed: onDismiss, child: const Text('مش دلوقتي')),
+              const Spacer(),
+              TextButton(onPressed: onEnable, child: const Text('فعّل')),
+            ],
+          ),
+        ],
       ),
     );
   }

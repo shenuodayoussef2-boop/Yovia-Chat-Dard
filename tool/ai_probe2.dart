@@ -32,7 +32,7 @@ Future<void> main() async {
     print('translateMany FAILED: ${e.message}');
   }
   try {
-    final reply = await ai.awayReply(thread, me: 'يوسف', peer: 'Marco');
+    final reply = await ai.awayReply(thread, myId: 'me');
     print('--- awayReply\n$reply');
   } on AiException catch (e) {
     print('awayReply FAILED: ${e.message}');

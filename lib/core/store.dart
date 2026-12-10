@@ -40,6 +40,14 @@ class Store {
   // ---- small persisted flags -------------------------------------------
 
   bool get notifyEnabled => _prefs.getBool('yovia.notify') ?? true;
+
+  /// Automatic Yovia features (suggestions, digest, sorting, away replies) are
+  /// off until he has seen the notice and turned them on.
+  bool get aiAuto => _prefs.getBool('yovia.ai.auto') ?? false;
+  Future<void> setAiAuto(bool value) => _prefs.setBool('yovia.ai.auto', value);
+
+  bool get aiNoticeSeen => _prefs.getBool('yovia.ai.notice') ?? false;
+  Future<void> setAiNoticeSeen() => _prefs.setBool('yovia.ai.notice', true);
   Future<void> setNotifyEnabled(bool value) => _prefs.setBool('yovia.notify', value);
 
   DateTime? get awayUntil {

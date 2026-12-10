@@ -89,6 +89,30 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
             ),
+          const _SectionTitle('مساعد يوفيا'),
+          SwitchListTile(
+            value: state.aiAuto,
+            onChanged: (value) async {
+              if (value) await state.markAiNoticeSeen();
+              await state.setAiAuto(value);
+            },
+            activeThumbColor: YoviaColors.gold,
+            secondary: const Icon(Icons.auto_awesome_rounded, color: YoviaColors.goldSoft),
+            title: const Text('الاقتراحات والملخص التلقائي', style: TextStyle(fontSize: 15)),
+            subtitle: const Text(
+              'ردود جاهزة أول ما تفتح محادثة، ملخص يومك، وترتيب المحادثات. مقفول لحد ما تفتحه.',
+              style: TextStyle(fontSize: 12, color: YoviaColors.muted, height: 1.4),
+            ),
+          ),
+          const ListTile(
+            leading: Icon(Icons.info_outline_rounded, color: YoviaColors.slate),
+            title: Text('اللي بيتبعت ليوفيا', style: TextStyle(fontSize: 14)),
+            subtitle: Text(
+              'نص الرسايل بس، من غير أسماء ولا أرقام تليفونات، وبس لما تطلب حاجة أو تفتح التلقائي. '
+              'البحث والتذكيرات وتنبيه الأمان شغالين على التليفون من غير نت.',
+              style: TextStyle(fontSize: 12, color: YoviaColors.muted, height: 1.45),
+            ),
+          ),
           const _SectionTitle('الرسايل'),
           SwitchListTile(
             value: state.notifyEnabled,
@@ -142,7 +166,7 @@ class SettingsScreen extends StatelessWidget {
             leading: Icon(Icons.info_outline_rounded, color: YoviaColors.goldSoft),
             title: Text('يوفيا شات', style: TextStyle(fontSize: 15)),
             subtitle: Text(
-              'نسخة الأندرويد · 0.5.0 · نفس حساب يوفيا',
+              'نسخة الأندرويد · 0.6.0 · نفس حساب يوفيا',
               style: TextStyle(fontSize: 12, color: YoviaColors.muted),
             ),
           ),

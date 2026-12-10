@@ -78,13 +78,16 @@ class _SearchScreenState extends State<SearchScreen> {
     try {
       final recent = await _state.store.recentMessages(limit: 50);
       final snippets = <String>[];
+      // Message text only: the chat names stay on the phone.
       for (final m in _hits.take(15)) {
-        snippets.add('${_state.chatById(m.conversationId)?.displayName ?? 'محادثة'}: ${m.body}');
+        final body = m.body.trim();
+        if (body.isNotEmpty && !snippets.contains(body)) snippets.add(body);
       }
       for (final m in recent) {
         if (snippets.length >= 45) break;
-        final line = '${_state.chatById(m.conversationId)?.displayName ?? 'محادثة'}: ${m.body}';
-        if (!snippets.contains(line)) snippets.add(line);
+        final body = m.body.trim();
+        if (body.isEmpty || snippets.contains(body)) continue;
+        snippets.add(body);
       }
       final answer = await _state.ai.searchAnswer(_query, snippets);
       if (!mounted) return;

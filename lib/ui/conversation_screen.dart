@@ -215,6 +215,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
   Future<void> _summarize() async {
     if (_summaryBusy) return;
+    if (!await _aiAllowed(automatic: false)) return;
     final messages = _state.messagesOf(widget.chatId);
     if (messages.where((m) => !m.deleted && m.body.trim().isNotEmpty).isEmpty) {
       _snack('مفيش رسايل كفاية عشان يتلخص');
@@ -222,7 +223,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
     setState(() => _summaryBusy = true);
     try {
-      final text = await _ai.summarize(messages, me: _myName, peer: _peerName);
+      final text = await _ai.summarize(messages, myId: _state.me?.id ?? '');
       if (!mounted) return;
       setState(() => _summary = text);
     } on AiException catch (e) {
@@ -234,6 +235,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
   Future<void> _draftReply() async {
     if (_draftBusy) return;
+    if (!await _aiAllowed(automatic: false)) return;
     final messages = _state.messagesOf(widget.chatId);
     if (messages.where((m) => !m.deleted && m.body.trim().isNotEmpty).isEmpty) {
       _snack('مفيش رسايل يرد عليها');
@@ -241,7 +243,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
     setState(() => _draftBusy = true);
     try {
-      final text = await _ai.draftReply(messages, me: _myName, peer: _peerName);
+      final text = await _ai.draftReply(messages, myId: _state.me?.id ?? '');
       if (!mounted) return;
       _text.text = text;
       _text.selection = TextSelection.collapsed(offset: _text.text.length);
@@ -258,6 +260,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
   Future<void> _translate(Message message) async {
     if (_translating.contains(message.id)) return;
+    if (!_translations.containsKey(message.id) && !await _aiAllowed(automatic: false)) return;
     if (_translations.containsKey(message.id)) {
       setState(() => _translations.remove(message.id));
       return;
@@ -330,7 +333,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   }
 
   Future<void> _autoTranslateIncoming() async {
-    if (_autoBusy) return;
+    if (_autoBusy || !_state.aiAuto) return;
     final messages = _state.messagesOf(widget.chatId);
     final meId = _state.me?.id;
     final todo = <Message>[];
@@ -378,8 +381,21 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  Future<void> _toggleAwayReply() async {
+    final settings = _settings ?? ChatAiSettings();
+    if (!settings.autoReply && !await _aiAllowed(automatic: true)) return;
+    settings.autoReply = !settings.autoReply;
+    await _state.saveChatSettings(widget.chatId, settings);
+    if (!mounted) return;
+    setState(() => _settings = settings);
+    _snack(settings.autoReply
+        ? 'يوفيا هيرد هنا لما وضع الغياب يبقى شغال'
+        : 'يوفيا مش هيرد هنا تاني');
+  }
+
   Future<void> _toggleAutoTranslate() async {
     final settings = _settings ?? ChatAiSettings();
+    if (!settings.autoTranslate && !await _aiAllowed(automatic: true)) return;
     settings.autoTranslate = !settings.autoTranslate;
     await _state.saveChatSettings(widget.chatId, settings);
     if (!mounted) return;
@@ -393,9 +409,44 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  /// Nothing automatic leaves the phone until he has seen the notice and said
+  /// yes; manual actions ask once and never again.
+  Future<bool> _aiAllowed({required bool automatic}) async {
+    if (!_state.aiNoticeSeen) {
+      final ok = await _showAiNotice(automatic: automatic);
+      await _state.markAiNoticeSeen();
+      await _state.setAiAuto(ok && automatic ? true : _state.aiAuto);
+      if (!ok) return false;
+    }
+    if (automatic && !_state.aiAuto) return false;
+    return true;
+  }
+
+  Future<bool> _showAiNotice({required bool automatic}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('مساعد يوفيا'),
+        content: const Text(
+          'عشان يوفيا يقترح ردود أو يلخص أو يترجم، بتبعت نص آخر رسايل المحادثة لسيرفر يوفيا (Yovia AI) '
+          'ويرجع بالإجابة.\n\n'
+          'اللي بيتبعت: نص الرسايل بس، من غير أسماء ولا أرقام تليفونات.\n\n'
+          'تقدر تقفل الاقتراحات التلقائية في أي وقت من الإعدادات.',
+          style: TextStyle(fontSize: 14, height: 1.6),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('مش دلوقتي')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: Text(automatic ? 'فعّل' : 'تمام')),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
   Future<void> _loadSuggestions() async {
     if (_suggestTried) return;
     _suggestTried = true;
+    if (!await _aiAllowed(automatic: true)) return;
     final messages = _state.messagesOf(widget.chatId);
     if (messages.isEmpty) return;
     final last = messages.last;
@@ -403,7 +454,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     if (DateTime.now().difference(last.createdAt) > const Duration(hours: 12)) return;
     setState(() => _suggestBusy = true);
     try {
-      final out = await _ai.suggestReplies(messages, me: _myName, peer: _peerName);
+      final out = await _ai.suggestReplies(messages, myId: _state.me?.id ?? '');
       if (!mounted) return;
       setState(() => _suggestions = out);
     } on AiException {
@@ -646,6 +697,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
             onSelected: (value) {
               if (value == 'mute') {
                 _state.setMuted(widget.chatId, !(chat?.muted ?? false));
+              } else if (value == 'awayreply') {
+                _toggleAwayReply();
               } else if (value == 'autotranslate') {
                 _toggleAutoTranslate();
               } else if (value == 'archive') {
@@ -669,6 +722,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(_settings?.autoTranslate == true ? 'إيقاف الترجمة التلقائية' : 'ترجمة تلقائية للمحادثة'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'awayreply',
+                child: Row(
+                  children: [
+                    Icon(
+                      _settings?.autoReply == true ? Icons.check_circle_rounded : Icons.bedtime_outlined,
+                      size: 18,
+                      color: YoviaColors.goldSoft,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text('رد يوفيا هنا وأنا مش موجود'),
                   ],
                 ),
               ),

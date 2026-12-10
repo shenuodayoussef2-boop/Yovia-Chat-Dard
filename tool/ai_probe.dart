@@ -35,10 +35,10 @@ Future<void> main() async {
     }
   }
 
-  await run('summary', () => ai.summarize(thread, me: 'يوسف', peer: 'Ahmed'));
-  await run('draft', () => ai.draftReply(thread, me: 'يوسف', peer: 'Ahmed'));
+  await run('summary', () => ai.summarize(thread, myId: 'me'));
+  await run('draft', () => ai.draftReply(thread, myId: 'me'));
   await run('suggestions', () async {
-    final list = await ai.suggestReplies(thread, me: 'يوسف', peer: 'Ahmed');
+    final list = await ai.suggestReplies(thread, myId: 'me');
     return list.map((e) => '- $e').join('\n');
   });
   await run('translate ar->en', () => ai.translate('هبعتلك الفاتورة قبل الاجتماع بكرة'));

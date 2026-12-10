@@ -26,6 +26,8 @@ class AppState extends ChangeNotifier {
   final Map<String, DateTime> _lastAutoReply = {};
   final Set<String> autoSent = {};
   bool notifyEnabled = true;
+  bool aiAuto = false;
+  bool aiNoticeSeen = false;
   DateTime? awayUntil;
 
   String? digest;
@@ -66,6 +68,8 @@ class AppState extends ChangeNotifier {
     api = YoviaApi(base: store.base.isEmpty ? null : store.base);
     aiSettings = ChatAiSettingsStore(store.prefs);
     notifyEnabled = store.notifyEnabled;
+    aiAuto = store.aiAuto;
+    aiNoticeSeen = store.aiNoticeSeen;
     awayUntil = store.awayUntil;
     autoSent
       ..clear()
@@ -389,7 +393,7 @@ class AppState extends ChangeNotifier {
   /// One model call a day: what happened across his chats, waiting at the top
   /// of the list until he closes it.
   Future<void> refreshDigest({bool force = false}) async {
-    if (token == null) return;
+    if (token == null || !aiAuto) return;
     if (!force && digest != null && store.digestDay == _todayKey) return;
     final today = DateTime.now();
     final active = chats
@@ -397,13 +401,19 @@ class AppState extends ChangeNotifier {
         .take(12)
         .toList();
     if (active.isEmpty) return;
-    final lines = active
-        .map((c) => '${c.displayName}: ${(c.lastBody ?? '').trim().isEmpty ? 'صورة أو مرفق' : c.lastBody!.trim()}')
+    // Chat names stay on the phone: only the last message text goes out, tagged
+    // with its position, and the names are put back below.
+    final bodies = active
+        .map((c) => (c.lastBody ?? '').trim().isEmpty ? 'صورة أو مرفق' : c.lastBody!.trim())
         .toList();
     try {
-      final text = await ai.digest(lines);
+      final text = await ai.digest(bodies);
       if (text.trim().isEmpty) return;
-      digest = text.trim();
+      var local = text.trim();
+      for (var i = 0; i < active.length; i++) {
+        local = local.replaceAll(RegExp('محادثة\\s*${i + 1}(?!\\d)'), active[i].displayName);
+      }
+      digest = local;
       digestHidden = false;
       await store.saveDigest(_todayKey, digest!);
       notifyListeners();
@@ -421,7 +431,7 @@ class AppState extends ChangeNotifier {
   /// Sorts the chat list into plain sections once a day, or when the list of
   /// chats really changes. Anything unexpected leaves the list untouched.
   Future<void> refreshGroups() async {
-    if (token == null) return;
+    if (token == null || !aiAuto) return;
     final visible = chats.where((c) => !c.archived).toList();
     if (visible.length < 6) {
       if (chatGroups.isNotEmpty) {
@@ -432,9 +442,8 @@ class AppState extends ChangeNotifier {
     }
     final signature = '${_todayKey}:${visible.map((c) => c.id).join(',')}';
     if (store.groupsSignature == signature && chatGroups.isNotEmpty) return;
-    final titles = visible
-        .map((c) => '${c.displayName}${(c.lastBody ?? '').trim().isEmpty ? '' : ' — ${c.lastBody!.trim()}'}')
-        .toList();
+    // Only the chat titles go out for sorting; message text stays on the phone.
+    final titles = visible.map((c) => c.displayName).toList();
     try {
       final labels = await ai.groupChats(titles);
       if (labels.isEmpty) return;
@@ -469,6 +478,23 @@ class AppState extends ChangeNotifier {
 
   Future<void> cacheTranslation(String messageId, String text) => store.saveTranslation(messageId, text);
 
+  Future<void> markAiNoticeSeen() async {
+    if (aiNoticeSeen) return;
+    aiNoticeSeen = true;
+    await store.setAiNoticeSeen();
+    notifyListeners();
+  }
+
+  Future<void> setAiAuto(bool value) async {
+    aiAuto = value;
+    await store.setAiAuto(value);
+    notifyListeners();
+    if (value) {
+      unawaited(refreshDigest());
+      unawaited(refreshGroups());
+    }
+  }
+
   Future<void> setNotifyEnabled(bool value) async {
     notifyEnabled = value;
     await store.setNotifyEnabled(value);
@@ -486,6 +512,9 @@ class AppState extends ChangeNotifier {
   Future<void> _maybeAutoReply(String chatId, List<Message> incoming) async {
     final until = awayUntil;
     if (until == null || !until.isAfter(DateTime.now())) return;
+    if (!aiAuto) return;
+    final settings = await settingsOf(chatId);
+    if (!settings.autoReply) return;
     final chat = chatById(chatId);
     if (chat == null || chat.isGroup || chat.isAssistant) return;
     final last = _lastAutoReply[chatId];
@@ -496,7 +525,7 @@ class AppState extends ChangeNotifier {
     if (Safety.riskOf(body) != null) return;
     _lastAutoReply[chatId] = DateTime.now();
     try {
-      final reply = await ai.awayReply(messagesOf(chatId), me: me?.displayName ?? 'أنا', peer: chat.displayName);
+      final reply = await ai.awayReply(messagesOf(chatId), myId: me?.id ?? '');
       if (reply.trim().isEmpty) return;
       final saved = await api.sendText(chatId, reply.trim());
       if (saved == null) return;

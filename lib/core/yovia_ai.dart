@@ -70,8 +70,9 @@ class YoviaAi {
   }
 
   /// Two lines, no preamble: what the conversation is about and what was agreed.
-  Future<String> summarize(List<Message> messages, {required String me, required String peer}) async {
-    final transcript = _transcript(messages, me: me, peer: peer, limit: 40);
+  /// Sends the last 40 message bodies of this one chat. No names, no numbers.
+  Future<String> summarize(List<Message> messages, {required String myId}) async {
+    final transcript = _transcript(messages, myId: myId, limit: 40);
     return _ask(
       'لخّص المحادثة دي في سطرين بالظبط، بالمصري وبإيجاز، من غير مقدمات ولا ترقيم ولا كلام زيادة. '
       'قول مين عايز إيه وأي حاجة متفق عليها.\n\n'
@@ -80,20 +81,21 @@ class YoviaAi {
   }
 
   /// One short reply in his own voice, ready to edit before sending.
-  Future<String> draftReply(List<Message> messages, {required String me, required String peer}) async {
-    final transcript = _transcript(messages, me: me, peer: peer, limit: 20);
+  /// Sends the last 20 message bodies of this one chat. No names, no numbers.
+  Future<String> draftReply(List<Message> messages, {required String myId}) async {
+    final transcript = _transcript(messages, myId: myId, limit: 20);
     return _ask(
-      'إنت بتكتب بدل "$me" في محادثة على يوفيا شات. اقرا آخر الرسايل واكتب رد واحد قصير بالمصري، '
+      'إنت بتكتب بدل صاحب الحساب في محادثة على يوفيا شات. اقرا آخر الرسايل واكتب رد واحد قصير بالمصري، '
       'بنفس أسلوبه في الرسايل اللي كتبها هو. رجّع نص الرد بس، من غير أي شرح ولا علامات تنصيص ولا اسم.\n\n'
       'المحادثة:\n$transcript',
     );
   }
 
   /// Two or three short replies he could send right now, in his own voice.
-  Future<List<String>> suggestReplies(List<Message> messages, {required String me, required String peer}) async {
-    final transcript = _transcript(messages, me: me, peer: peer, limit: 12);
+  Future<List<String>> suggestReplies(List<Message> messages, {required String myId}) async {
+    final transcript = _transcript(messages, myId: myId, limit: 12);
     final reply = await _ask(
-      'اقترح ٣ ردود قصيرة جدًا بالمصري يقدر "$me" يبعتها دلوقتي في المحادثة دي، '
+      'اقترح ٣ ردود قصيرة جدًا بالمصري يقدر صاحب الحساب يبعتها دلوقتي في المحادثة دي، '
       'كل رد مختلف عن التاني في المعنى (واحد موافق، واحد بيسأل، واحد بيحدد حاجة). '
       'كل رد في سطر لوحده، أقل من ١٠ كلمات، من غير ترقيم ولا شرح ولا علامات تنصيص.\n\n'
       'المحادثة:\n$transcript',
@@ -140,7 +142,8 @@ class YoviaAi {
   }
 
   /// A short reply for while he is away: his voice, nothing promised.
-  Future<String> awayReply(List<Message> messages, {required String me, required String peer}) async {
+  /// Sends only the last incoming message of that chat, no names.
+  Future<String> awayReply(List<Message> messages, {required String myId}) async {
     final last = messages.reversed.firstWhere(
       (m) => !m.deleted && m.body.trim().isNotEmpty,
       orElse: () => Message(
@@ -153,23 +156,26 @@ class YoviaAi {
     );
     final incoming = last.body.trim().length > 300 ? last.body.trim().substring(0, 300) : last.body.trim();
     return _ask(
-      'اكتب رسالة واحدة قصيرة جدًا من "$me" لـ"$peer" بالمصري، بصيغة المتكلم (أنا)، '
+      'اكتب رسالة واحدة قصيرة جدًا من صاحب الحساب للطرف التاني، بالمصري، بصيغة المتكلم (أنا)، '
       'يقوله فيها إنه مش موجود دلوقتي وهيرد عليه أول ما يرجع، ولو الرسالة فيها سؤال قول إنه هيرد عليه بالتفصيل. '
       'سطر واحد، دافي ومختصر، من غير أي وعد بميعاد ومن غير أي معلومة. '
       'رجّع نص الرسالة بس من غير اسم المرسل ولا علامات تنصيص.\n\n'
-      'آخر رسالة من $peer:\n${incoming.isEmpty ? '(مفيش نص)' : incoming}',
+      'آخر رسالة وصلته:\n${incoming.isEmpty ? '(مفيش نص)' : incoming}',
     );
   }
 
   /// A few lines over everything that happened in his chats today.
-  Future<String> digest(List<String> lines) async {
+  /// Sends the last message body of each chat, numbered, and nothing else. The
+  /// chat names never leave the phone: they are put back locally afterwards.
+  Future<String> digest(List<String> bodies) async {
     final buffer = StringBuffer(
-      'دي آخر رسايل من محادثات مختلفة، كل سطر فيه اسم المحادثة وبعدها آخر رسالة. '
-      'اكتب ملخص يوم قصير بالمصري، ٣ أو ٤ سطور بالكتير: أهم اللي حصل، ومين مستني رد منك. '
-      'من غير مقدمات ولا ترقيم ولا مبالغة. لو مفيش حاجة محتاجة رد قول كده في سطر.\n\n',
+      'دي آخر رسالة من كل محادثة، مرقّمة. اكتب ملخص يوم قصير بالمصري، ٣ أو ٤ سطور بالكتير: '
+      'أهم اللي حصل، ومين مستني رد. وانت بتتكلم عن محادثة اذكر رقمها زي "محادثة ٢"، متذكرش أسماء. '
+      'من غير مقدمات ولا مبالغات. لو مفيش حاجة محتاجة رد قول كده في سطر.\n\n',
     );
-    for (final line in lines) {
-      buffer.writeln('- ${line.length > 220 ? line.substring(0, 220) : line}');
+    for (var i = 0; i < bodies.length; i++) {
+      final body = bodies[i].length > 220 ? bodies[i].substring(0, 220) : bodies[i];
+      buffer.writeln('محادثة ${i + 1}: $body');
     }
     return _ask(buffer.toString());
   }
@@ -178,7 +184,7 @@ class YoviaAi {
   Future<Map<int, String>> groupChats(List<String> titles) async {
     final buffer = StringBuffer(
       'صنّف كل محادثة من دول في واحدة من أربع خانات بس: عيلة، شغل، أصدقاء، تاني. '
-      'اعتمد على الاسم وآخر رسالة. رجّع سطر واحد لكل محادثة بالأرقام الإنجليزية وبالشكل ده بالظبط: '
+      'اعتمد على الاسم. رجّع سطر واحد لكل محادثة بالأرقام الإنجليزية وبالشكل ده بالظبط: '
       '"1=شغل". من غير أي كلام تاني ولا شرح ولا ترقيم عربي.\n\n',
     );
     for (var i = 0; i < titles.length; i++) {
@@ -220,7 +226,7 @@ class YoviaAi {
     return null;
   }
 
-  /// Answers a question from the messages on the phone, quoting what it found.
+  /// Answers a question from message bodies already on the phone. No names.
   Future<String> searchAnswer(String query, List<String> snippets) async {
     if (snippets.isEmpty) return '';
     final buffer = StringBuffer(
@@ -243,14 +249,16 @@ class YoviaAi {
     );
   }
 
-  String _transcript(List<Message> messages, {required String me, required String peer, int limit = 30}) {
+  /// What leaves the device for the chat features: message text only, with the
+  /// sender reduced to "أنا" or "الطرف التاني". No names, phones or ids.
+  String _transcript(List<Message> messages, {required String myId, int limit = 30}) {
     final recent = messages.length > limit ? messages.sublist(messages.length - limit) : messages;
     final lines = <String>[];
     for (final m in recent) {
       if (m.deleted) continue;
       final body = m.body.trim();
       if (body.isEmpty) continue;
-      final who = m.senderName.isNotEmpty ? m.senderName : peer;
+      final who = m.senderId == myId ? 'أنا' : 'الطرف التاني';
       lines.add('$who: ${body.length > 400 ? body.substring(0, 400) : body}');
     }
     return lines.isEmpty ? '(مفيش رسايل نصية)' : lines.join('\n');
