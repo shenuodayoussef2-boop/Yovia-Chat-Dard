@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "com.yovia.yovia_chat"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // ndkVersion left out: no plugin here ships native code, and the NDK download costs 1 GB
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true

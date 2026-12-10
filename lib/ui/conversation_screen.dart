@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../app.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
+import '../core/yovia_ai.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -19,10 +21,19 @@ class ConversationScreen extends StatefulWidget {
 class _ConversationScreenState extends State<ConversationScreen> {
   final _text = TextEditingController();
   final _scroll = ScrollController();
+  final _ai = YoviaAi();
   late AppState _state;
+
   Message? _replyTo;
   bool _sending = false;
   int _lastCount = -1;
+
+  String? _summary;
+  bool _summaryBusy = false;
+  bool _draftBusy = false;
+  bool _draftShown = false;
+  final Map<String, String> _translations = {};
+  final Set<String> _translating = {};
 
   @override
   void didChangeDependencies() {
@@ -56,13 +67,18 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  // ---- sending ---------------------------------------------------------
+
   Future<void> _send() async {
     final body = _text.text.trim();
     if (body.isEmpty || _sending) return;
     setState(() => _sending = true);
     final replyId = _replyTo?.id;
     _text.clear();
-    setState(() => _replyTo = null);
+    setState(() {
+      _replyTo = null;
+      _draftShown = false;
+    });
     final error = await _state.send(widget.chatId, body, replyToId: replyId);
     if (!mounted) return;
     setState(() => _sending = false);
@@ -87,6 +103,174 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
     _scrollToBottom();
   }
+
+  // ---- Yovia AI --------------------------------------------------------
+
+  String get _peerName => _state.chatById(widget.chatId)?.displayName ?? 'المحادثة';
+  String get _myName => _state.me?.displayName ?? 'أنا';
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _openAiMenu() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: YoviaColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _SheetHandle(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, size: 18, color: YoviaColors.gold),
+                  SizedBox(width: 8),
+                  Text(
+                    'يوفيا AI',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: YoviaColors.text),
+                  ),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.summarize_outlined, color: YoviaColors.goldSoft),
+              title: const Text('لخّص المحادثة', style: TextStyle(fontSize: 15.5)),
+              subtitle: const Text('سطرين يفهموك إيه اللي حصل',
+                  style: TextStyle(fontSize: 12, color: YoviaColors.muted)),
+              onTap: () => Navigator.of(context).pop('summary'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_note_rounded, color: YoviaColors.goldSoft),
+              title: const Text('اقترح رد', style: TextStyle(fontSize: 15.5)),
+              subtitle: const Text('رد جاهز بصوتك تعدّله قبل الإرسال',
+                  style: TextStyle(fontSize: 12, color: YoviaColors.muted)),
+              onTap: () => Navigator.of(context).pop('draft'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'summary') await _summarize();
+    if (choice == 'draft') await _draftReply();
+  }
+
+  Future<void> _summarize() async {
+    if (_summaryBusy) return;
+    final messages = _state.messagesOf(widget.chatId);
+    if (messages.where((m) => !m.deleted && m.body.trim().isNotEmpty).isEmpty) {
+      _snack('مفيش رسايل كفاية عشان يتلخص');
+      return;
+    }
+    setState(() => _summaryBusy = true);
+    try {
+      final text = await _ai.summarize(messages, me: _myName, peer: _peerName);
+      if (!mounted) return;
+      setState(() => _summary = text);
+    } on AiException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() => _summaryBusy = false);
+    }
+  }
+
+  Future<void> _draftReply() async {
+    if (_draftBusy) return;
+    final messages = _state.messagesOf(widget.chatId);
+    if (messages.where((m) => !m.deleted && m.body.trim().isNotEmpty).isEmpty) {
+      _snack('مفيش رسايل يرد عليها');
+      return;
+    }
+    setState(() => _draftBusy = true);
+    try {
+      final text = await _ai.draftReply(messages, me: _myName, peer: _peerName);
+      if (!mounted) return;
+      _text.text = text;
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+      setState(() {
+        _draftShown = true;
+        _replyTo = null;
+      });
+    } on AiException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() => _draftBusy = false);
+    }
+  }
+
+  Future<void> _translate(Message message) async {
+    if (_translating.contains(message.id)) return;
+    if (_translations.containsKey(message.id)) {
+      setState(() => _translations.remove(message.id));
+      return;
+    }
+    setState(() => _translating.add(message.id));
+    try {
+      final text = await _ai.translate(message.body);
+      if (!mounted) return;
+      setState(() => _translations[message.id] = text);
+    } on AiException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() => _translating.remove(message.id));
+    }
+  }
+
+  Future<void> _openMessageMenu(Message message) async {
+    final hasTranslation = _translations.containsKey(message.id);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: YoviaColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _SheetHandle(),
+            if (message.body.trim().isNotEmpty && !message.deleted)
+              ListTile(
+                leading: const Icon(Icons.translate_rounded, color: YoviaColors.goldSoft),
+                title: Text(hasTranslation ? 'إخفاء الترجمة' : 'ترجمة الرسالة',
+                    style: const TextStyle(fontSize: 15.5)),
+                onTap: () => Navigator.of(context).pop('translate'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.reply_rounded, color: YoviaColors.goldSoft),
+              title: const Text('رد', style: TextStyle(fontSize: 15.5)),
+              onTap: () => Navigator.of(context).pop('reply'),
+            ),
+            if (message.body.trim().isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.copy_rounded, color: YoviaColors.goldSoft),
+                title: const Text('نسخ', style: TextStyle(fontSize: 15.5)),
+                onTap: () => Navigator.of(context).pop('copy'),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    switch (action) {
+      case 'translate':
+        await _translate(message);
+      case 'reply':
+        setState(() => _replyTo = message);
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: message.body));
+        _snack('اتنسخت');
+    }
+  }
+
+  // ---- build -----------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -138,6 +322,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'يوفيا AI',
+            onPressed: (_summaryBusy || _draftBusy) ? null : _openAiMenu,
+            icon: (_summaryBusy || _draftBusy)
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: YoviaColors.gold),
+                  )
+                : const Icon(Icons.auto_awesome_rounded, color: YoviaColors.gold),
+          ),
           PopupMenuButton<String>(
             color: YoviaColors.surface2,
             icon: const Icon(Icons.more_vert_rounded),
@@ -147,8 +342,6 @@ class _ConversationScreenState extends State<ConversationScreen> {
               } else if (value == 'archive') {
                 _state.setArchived(widget.chatId, true);
                 Navigator.of(context).maybePop();
-              } else if (value == 'search') {
-                _showSearchHint(context);
               }
             },
             itemBuilder: (context) => [
@@ -157,7 +350,6 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 child: Text(chat?.muted == true ? 'إلغاء كتم المحادثة' : 'كتم المحادثة'),
               ),
               const PopupMenuItem(value: 'archive', child: Text('أرشفة المحادثة')),
-              const PopupMenuItem(value: 'search', child: Text('بحث في الرسايل')),
             ],
           ),
         ],
@@ -165,6 +357,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
       body: Column(
         children: [
           ConnectionBanner(online: state.online),
+          if (_summary != null || _summaryBusy)
+            _SummaryCard(
+              busy: _summaryBusy,
+              text: _summary,
+              onClose: () => setState(() => _summary = null),
+            ),
           Expanded(
             child: messages.isEmpty
                 ? const Center(
@@ -189,7 +387,9 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             message: message,
                             mine: message.senderId == me?.id,
                             showSender: (chat?.isGroup ?? false) && message.senderId != me?.id,
-                            onReply: () => setState(() => _replyTo = message),
+                            translation: _translations[message.id],
+                            translating: _translating.contains(message.id),
+                            onLongPress: () => _openMessageMenu(message),
                           ),
                         ],
                       );
@@ -199,9 +399,13 @@ class _ConversationScreenState extends State<ConversationScreen> {
           _Composer(
             controller: _text,
             replyTo: _replyTo,
+            draftShown: _draftShown,
             sending: _sending,
-            online: state.online,
             onCancelReply: () => setState(() => _replyTo = null),
+            onClearDraft: () {
+              _text.clear();
+              setState(() => _draftShown = false);
+            },
             onSend: _send,
             onPickImage: _pickImage,
           ),
@@ -220,10 +424,79 @@ class _ConversationScreenState extends State<ConversationScreen> {
   }
 
   bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+}
 
-  void _showSearchHint(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('البحث جوه المحادثة جاي في التحديث اللي بعده')),
+class _SheetHandle extends StatelessWidget {
+  const _SheetHandle();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 38,
+      height: 4,
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(color: YoviaColors.hair, borderRadius: BorderRadius.circular(2)),
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({required this.busy, required this.text, required this.onClose});
+
+  final bool busy;
+  final String? text;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF17150F),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x33C9A14A)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 2, left: 10),
+            child: Icon(Icons.auto_awesome_rounded, size: 16, color: YoviaColors.gold),
+          ),
+          Expanded(
+            child: busy
+                ? const Text(
+                    'يوفيا بيقرا المحادثة…',
+                    style: TextStyle(fontSize: 13.5, color: YoviaColors.muted),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'ملخص يوفيا',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: YoviaColors.goldSoft,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        text ?? '',
+                        style: const TextStyle(fontSize: 14, height: 1.55, color: YoviaColors.text),
+                      ),
+                    ],
+                  ),
+          ),
+          IconButton(
+            onPressed: onClose,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close_rounded, size: 16, color: YoviaColors.muted),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -258,13 +531,17 @@ class _Bubble extends StatelessWidget {
     required this.message,
     required this.mine,
     required this.showSender,
-    required this.onReply,
+    required this.onLongPress,
+    this.translation,
+    this.translating = false,
   });
 
   final Message message;
   final bool mine;
   final bool showSender;
-  final VoidCallback onReply;
+  final VoidCallback onLongPress;
+  final String? translation;
+  final bool translating;
 
   @override
   Widget build(BuildContext context) {
@@ -279,7 +556,7 @@ class _Bubble extends StatelessWidget {
     return Align(
       alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: GestureDetector(
-        onLongPress: onReply,
+        onLongPress: onLongPress,
         child: Container(
           constraints: BoxConstraints(maxWidth: maxWidth),
           margin: const EdgeInsets.symmetric(vertical: 2.5),
@@ -327,6 +604,43 @@ class _Bubble extends StatelessWidget {
                 Text(
                   message.body,
                   style: const TextStyle(fontSize: 15.2, height: 1.45, color: YoviaColors.text),
+                ),
+              if (translation != null)
+                Container(
+                  margin: const EdgeInsets.only(top: 7),
+                  padding: const EdgeInsets.only(top: 6),
+                  decoration: const BoxDecoration(
+                    border: Border(top: BorderSide(color: YoviaColors.hair)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(left: 6, top: 1),
+                        child: Icon(Icons.translate_rounded, size: 12, color: YoviaColors.goldSoft),
+                      ),
+                      Flexible(
+                        child: Text(
+                          translation!,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            height: 1.5,
+                            color: YoviaColors.goldSoft,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (translating)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'بيترجم…',
+                    style: TextStyle(fontSize: 12, color: YoviaColors.muted),
+                  ),
                 ),
               const SizedBox(height: 3),
               Row(
@@ -416,18 +730,20 @@ class _Composer extends StatelessWidget {
   const _Composer({
     required this.controller,
     required this.replyTo,
+    required this.draftShown,
     required this.sending,
-    required this.online,
     required this.onCancelReply,
+    required this.onClearDraft,
     required this.onSend,
     required this.onPickImage,
   });
 
   final TextEditingController controller;
   final Message? replyTo;
+  final bool draftShown;
   final bool sending;
-  final bool online;
   final VoidCallback onCancelReply;
+  final VoidCallback onClearDraft;
   final Future<void> Function() onSend;
   final Future<void> Function() onPickImage;
 
@@ -462,6 +778,27 @@ class _Composer extends StatelessWidget {
                     IconButton(
                       onPressed: onCancelReply,
                       icon: const Icon(Icons.close_rounded, size: 18, color: YoviaColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+            if (draftShown)
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 8, 8, 0),
+                child: Row(
+                  children: [
+                    const Icon(Icons.auto_awesome_rounded, size: 13, color: YoviaColors.gold),
+                    const SizedBox(width: 6),
+                    const Expanded(
+                      child: Text(
+                        'مسودة من يوفيا، عدّلها قبل الإرسال',
+                        style: TextStyle(fontSize: 11.5, color: YoviaColors.goldSoft),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: onClearDraft,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close_rounded, size: 16, color: YoviaColors.muted),
                     ),
                   ],
                 ),

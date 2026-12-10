@@ -93,7 +93,7 @@ class SettingsScreen extends StatelessWidget {
             leading: Icon(Icons.info_outline_rounded, color: YoviaColors.goldSoft),
             title: Text('يوفيا شات', style: TextStyle(fontSize: 15)),
             subtitle: Text(
-              'نسخة الأندرويد · 0.1.1 · نفس حساب يوفيا',
+              'نسخة الأندرويد · 0.2.0 · نفس حساب يوفيا',
               style: TextStyle(fontSize: 12, color: YoviaColors.muted),
             ),
           ),
