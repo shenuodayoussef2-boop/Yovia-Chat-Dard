@@ -161,6 +161,79 @@ class YoviaAi {
     );
   }
 
+  /// A few lines over everything that happened in his chats today.
+  Future<String> digest(List<String> lines) async {
+    final buffer = StringBuffer(
+      'دي آخر رسايل من محادثات مختلفة، كل سطر فيه اسم المحادثة وبعدها آخر رسالة. '
+      'اكتب ملخص يوم قصير بالمصري، ٣ أو ٤ سطور بالكتير: أهم اللي حصل، ومين مستني رد منك. '
+      'من غير مقدمات ولا ترقيم ولا مبالغة. لو مفيش حاجة محتاجة رد قول كده في سطر.\n\n',
+    );
+    for (final line in lines) {
+      buffer.writeln('- ${line.length > 220 ? line.substring(0, 220) : line}');
+    }
+    return _ask(buffer.toString());
+  }
+
+  /// Sorts the chat list into a few plain sections. Returns index -> section.
+  Future<Map<int, String>> groupChats(List<String> titles) async {
+    final buffer = StringBuffer(
+      'صنّف كل محادثة من دول في واحدة من أربع خانات بس: عيلة، شغل، أصدقاء، تاني. '
+      'اعتمد على الاسم وآخر رسالة. رجّع سطر واحد لكل محادثة بالأرقام الإنجليزية وبالشكل ده بالظبط: '
+      '"1=شغل". من غير أي كلام تاني ولا شرح ولا ترقيم عربي.\n\n',
+    );
+    for (var i = 0; i < titles.length; i++) {
+      final title = titles[i].length > 90 ? titles[i].substring(0, 90) : titles[i];
+      buffer.writeln('${i + 1}. $title');
+    }
+    final reply = await _ask(buffer.toString());
+    final out = <int, String>{};
+    for (final raw in reply.split('\n')) {
+      final line = _asciiDigits(raw);
+      final match = RegExp(r'(\d{1,3})\s*[=:.\-–)]\s*(\S+)').firstMatch(line);
+      if (match == null) continue;
+      final index = int.tryParse(match.group(1)!) ?? 0;
+      if (index < 1 || index > titles.length) continue;
+      final label = _section(match.group(2)!);
+      if (label == null) continue;
+      out[index - 1] = label;
+    }
+    return out;
+  }
+
+  static String _asciiDigits(String text) {
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    final buffer = StringBuffer();
+    for (final rune in text.runes) {
+      final char = String.fromCharCode(rune);
+      final i = arabic.indexOf(char);
+      buffer.write(i >= 0 ? '$i' : char);
+    }
+    return buffer.toString();
+  }
+
+  static String? _section(String word) {
+    final w = word.replaceAll(RegExp(r'[.،,؛;]'), '');
+    if (w.contains('عيل') || w.contains('أهل') || w.contains('اهل')) return 'عيلة';
+    if (w.contains('شغل') || w.contains('عمل') || w.contains('جوب') || w.contains('work')) return 'شغل';
+    if (w.contains('صد') || w.contains('صحاب') || w.contains('friend')) return 'أصدقاء';
+    if (w.contains('تاني') || w.contains('أخرى') || w.contains('اخرى') || w.contains('غير')) return 'تاني';
+    return null;
+  }
+
+  /// Answers a question from the messages on the phone, quoting what it found.
+  Future<String> searchAnswer(String query, List<String> snippets) async {
+    if (snippets.isEmpty) return '';
+    final buffer = StringBuffer(
+      'جاوب على السؤال ده من الرسايل اللي تحت بس. بالمصري، في سطر أو سطرين، '
+      'وقول مين قال إيه. لو المعلومة مش موجودة في الرسايل قول "مش لاقيها في رسايلك".\n\n'
+      'السؤال: $query\n\nالرسايل:\n',
+    );
+    for (final s in snippets) {
+      buffer.writeln('- ${s.length > 220 ? s.substring(0, 220) : s}');
+    }
+    return _ask(buffer.toString());
+  }
+
   /// Arabic in, English out; anything else in, Egyptian Arabic out.
   Future<String> translate(String text) async {
     return _ask(

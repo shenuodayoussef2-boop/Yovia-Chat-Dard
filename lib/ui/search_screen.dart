@@ -3,11 +3,12 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
+import '../core/yovia_ai.dart';
 import 'conversation_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Find any message that is already on the phone: text, from any chat, offline.
+/// Find any message that is already on the phone, and ask Yovia about them.
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
 
@@ -24,6 +25,9 @@ class _SearchScreenState extends State<SearchScreen> {
   List<Message> _hits = const [];
   List<ChatItem> _chatHits = const [];
   int _seq = 0;
+
+  bool _asking = false;
+  String? _answer;
 
   @override
   void didChangeDependencies() {
@@ -43,6 +47,7 @@ class _SearchScreenState extends State<SearchScreen> {
     setState(() {
       _query = q;
       _busy = q.isNotEmpty;
+      _answer = null;
       if (q.isEmpty) {
         _hits = const [];
         _chatHits = const [];
@@ -62,13 +67,41 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
+  /// When the words are not in any message, the question can still be answered
+  /// from what is on the phone.
+  Future<void> _askYovia() async {
+    if (_asking || _query.isEmpty) return;
+    setState(() {
+      _asking = true;
+      _answer = null;
+    });
+    try {
+      final recent = await _state.store.recentMessages(limit: 50);
+      final snippets = <String>[];
+      for (final m in _hits.take(15)) {
+        snippets.add('${_state.chatById(m.conversationId)?.displayName ?? 'محادثة'}: ${m.body}');
+      }
+      for (final m in recent) {
+        if (snippets.length >= 45) break;
+        final line = '${_state.chatById(m.conversationId)?.displayName ?? 'محادثة'}: ${m.body}';
+        if (!snippets.contains(line)) snippets.add(line);
+      }
+      final answer = await _state.ai.searchAnswer(_query, snippets);
+      if (!mounted) return;
+      setState(() => _answer = answer.trim().isEmpty ? 'مش لاقيها في رسايلك' : answer.trim());
+    } on AiException catch (e) {
+      if (mounted) setState(() => _answer = e.message);
+    } finally {
+      if (mounted) setState(() => _asking = false);
+    }
+  }
+
   void _openChat(String chatId) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConversationScreen(chatId: chatId)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final empty = _query.isEmpty;
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -99,49 +132,130 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
         ],
       ),
-      body: empty
-          ? const _Hint()
-          : _busy
-              ? const Center(child: CircularProgressIndicator(color: YoviaColors.gold, strokeWidth: 2))
-              : _chatHits.isEmpty && _hits.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(32),
-                        child: Text(
-                          'مفيش حاجة بالاسم ده في الرسايل المحفوظة على التليفون',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 14, color: YoviaColors.muted, height: 1.5),
-                        ),
-                      ),
+      body: _query.isEmpty ? const _Hint() : _results(),
+    );
+  }
+
+  Widget _results() {
+    final nothingFound = !_busy && _chatHits.isEmpty && _hits.isEmpty;
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        _AskRow(busy: _asking, onAsk: _askYovia),
+        if (_answer != null) _AnswerCard(text: _answer!),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.only(top: 40),
+            child: Center(child: CircularProgressIndicator(color: YoviaColors.gold, strokeWidth: 2)),
+          ),
+        if (nothingFound && _answer == null)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(32, 28, 32, 8),
+            child: Text(
+              'مفيش رسالة فيها الكلمة دي. جرّب «اسأل يوفيا» فوق.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: YoviaColors.muted, height: 1.5),
+            ),
+          ),
+        if (_chatHits.isNotEmpty) ...[
+          const _SectionLabel('محادثات'),
+          for (final chat in _chatHits)
+            ListTile(
+              onTap: () => _openChat(chat.id),
+              leading: Avatar(label: chat.displayName, url: chat.avatarUrl, size: 40, isGroup: chat.isGroup),
+              title: Text(chat.displayName, style: const TextStyle(fontSize: 15)),
+              subtitle: Text(
+                chat.lastBody ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: YoviaColors.muted),
+              ),
+            ),
+        ],
+        if (_hits.isNotEmpty) const _SectionLabel('رسايل'),
+        for (final message in _hits)
+          _HitTile(
+            message: message,
+            chatName: _state.chatById(message.conversationId)?.displayName ?? 'محادثة',
+            onTap: () => _openChat(message.conversationId),
+          ),
+      ],
+    );
+  }
+}
+
+class _AskRow extends StatelessWidget {
+  const _AskRow({required this.busy, required this.onAsk});
+
+  final bool busy;
+  final Future<void> Function() onAsk;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: busy ? null : () => onAsk(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: YoviaColors.surface2,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0x33C9A14A)),
+          ),
+          child: Row(
+            children: [
+              busy
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: YoviaColors.gold),
                     )
-                  : ListView(
-                      padding: const EdgeInsets.only(bottom: 24),
-                      children: [
-                        if (_chatHits.isNotEmpty) ...[
-                          const _SectionLabel('محادثات'),
-                          for (final chat in _chatHits)
-                            ListTile(
-                              onTap: () => _openChat(chat.id),
-                              leading: Avatar(label: chat.displayName, url: chat.avatarUrl, size: 40, isGroup: chat.isGroup),
-                              title: Text(chat.displayName, style: const TextStyle(fontSize: 15)),
-                              subtitle: Text(
-                                chat.lastBody ?? '',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12.5, color: YoviaColors.muted),
-                              ),
-                            ),
-                        ],
-                        if (_hits.isNotEmpty) const _SectionLabel('رسايل'),
-                        for (final message in _hits)
-                          _HitTile(
-                            message: message,
-                            chatName: _state.chatById(message.conversationId)?.displayName ?? 'محادثة',
-                            query: _query,
-                            onTap: () => _openChat(message.conversationId),
-                          ),
-                      ],
-                    ),
+                  : const Icon(Icons.auto_awesome_rounded, size: 15, color: YoviaColors.gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  busy ? 'يوفيا بيدور في رسايلك…' : 'اسأل يوفيا عن ده',
+                  style: const TextStyle(fontSize: 13.5, color: YoviaColors.text),
+                ),
+              ),
+              if (!busy) const Icon(Icons.chevron_left_rounded, size: 18, color: YoviaColors.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AnswerCard extends StatelessWidget {
+  const _AnswerCard({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF17150F),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x33C9A14A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'يوفيا',
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: YoviaColors.goldSoft),
+          ),
+          const SizedBox(height: 5),
+          Text(text, style: const TextStyle(fontSize: 14, height: 1.55, color: YoviaColors.text)),
+        ],
+      ),
     );
   }
 }
@@ -164,11 +278,10 @@ class _SectionLabel extends StatelessWidget {
 }
 
 class _HitTile extends StatelessWidget {
-  const _HitTile({required this.message, required this.chatName, required this.query, required this.onTap});
+  const _HitTile({required this.message, required this.chatName, required this.onTap});
 
   final Message message;
   final String chatName;
-  final String query;
   final VoidCallback onTap;
 
   @override
@@ -219,7 +332,7 @@ class _Hint extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.all(32),
         child: Text(
-          'اكتب كلمة من أي رسالة، أو اسم حد، وهتلاقيها هنا.\nالبحث بيشتغل على الرسايل المحفوظة على التليفون، من غير نت.',
+          'اكتب كلمة من أي رسالة، أو اسم حد، وهتلاقيها هنا.\nأو اسأل يوفيا سؤال زي «فين العنوان اللي بعتوه؟» وهو يدور بدالك.\nالبحث بيشتغل على الرسايل المحفوظة على التليفون.',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13.5, color: YoviaColors.muted, height: 1.6),
         ),

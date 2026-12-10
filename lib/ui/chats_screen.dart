@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../core/app_state.dart';
 import '../core/models.dart';
 import 'conversation_screen.dart';
 import 'new_chat_screen.dart';
@@ -12,11 +13,16 @@ import 'widgets.dart';
 class ChatsScreen extends StatelessWidget {
   const ChatsScreen({super.key});
 
+  static const _sections = ['عيلة', 'شغل', 'أصدقاء', 'تاني'];
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final chats = state.chats.where((c) => !c.archived).toList();
     final unreadTotal = chats.fold<int>(0, (sum, c) => sum + c.unread);
+    final awayUntil = state.awayUntil;
+    final away = awayUntil != null && awayUntil.isAfter(DateTime.now());
+    final digest = state.digest;
 
     return Scaffold(
       body: SafeArea(
@@ -24,26 +30,23 @@ class ChatsScreen extends StatelessWidget {
         child: Column(
           children: [
             _Header(unreadTotal: unreadTotal),
-            if (state.awayUntil != null && state.awayUntil!.isAfter(DateTime.now()))
-              _AwayStrip(until: state.awayUntil!, onStop: () => state.setAwayUntil(null)),
+            if (away) _AwayStrip(until: awayUntil, onStop: () => state.setAwayUntil(null)),
             ConnectionBanner(online: state.online),
+            if (digest != null && !state.digestHidden)
+              _DigestCard(text: digest, onClose: state.hideDigest),
             Expanded(
               child: chats.isEmpty
                   ? _EmptyChats(refreshing: state.refreshing)
                   : RefreshIndicator(
                       color: YoviaColors.gold,
                       backgroundColor: YoviaColors.surface2,
-                      onRefresh: () => state.refreshChats(),
-                      child: ListView.separated(
+                      onRefresh: () async {
+                        await state.refreshChats();
+                        await state.refreshDigest();
+                      },
+                      child: ListView(
                         padding: const EdgeInsets.only(bottom: 96),
-                        itemCount: chats.length,
-                        separatorBuilder: (_, __) => const Divider(
-                          height: 1,
-                          indent: 84,
-                          endIndent: 16,
-                          color: YoviaColors.hair,
-                        ),
-                        itemBuilder: (context, index) => _ChatTile(chat: chats[index]),
+                        children: _buildRows(chats, state),
                       ),
                     ),
             ),
@@ -61,6 +64,145 @@ class ChatsScreen extends StatelessWidget {
           'محادثة جديدة',
           style: TextStyle(fontFamily: kFontFamily, fontWeight: FontWeight.w600, fontSize: 14),
         ),
+      ),
+    );
+  }
+
+  /// Plain rows: a small section label where the chats were sorted, the normal
+  /// list otherwise. Nothing moves until Yovia is sure about the sorting.
+  List<Widget> _buildRows(List<ChatItem> chats, AppState state) {
+    final groups = state.chatGroups;
+    final rows = <Widget>[];
+    if (groups.isEmpty) {
+      for (var i = 0; i < chats.length; i++) {
+        if (i > 0) rows.add(const _RowDivider());
+        rows.add(_ChatTile(chat: chats[i]));
+      }
+      return rows;
+    }
+
+    final used = <String>{};
+    for (final section in _sections) {
+      final members = chats.where((c) => (groups[c.id] ?? 'تاني') == section).toList();
+      if (members.isEmpty) continue;
+      rows.add(_SectionHeader(section));
+      for (var i = 0; i < members.length; i++) {
+        if (i > 0) rows.add(const _RowDivider());
+        rows.add(_ChatTile(chat: members[i]));
+        used.add(members[i].id);
+      }
+    }
+    final rest = chats.where((c) => !used.contains(c.id)).toList();
+    if (rest.isNotEmpty) {
+      rows.add(const _SectionHeader('تاني'));
+      for (var i = 0; i < rest.length; i++) {
+        if (i > 0) rows.add(const _RowDivider());
+        rows.add(_ChatTile(chat: rest[i]));
+      }
+    }
+    return rows;
+  }
+}
+
+class _RowDivider extends StatelessWidget {
+  const _RowDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Divider(height: 1, indent: 84, endIndent: 16, color: YoviaColors.hair);
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: YoviaColors.slate),
+      ),
+    );
+  }
+}
+
+class _DigestCard extends StatelessWidget {
+  const _DigestCard({required this.text, required this.onClose});
+
+  final String text;
+  final Future<void> Function() onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF17150F),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x33C9A14A)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 2, left: 8),
+            child: Icon(Icons.auto_awesome_rounded, size: 15, color: YoviaColors.gold),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ملخص يومك من يوفيا',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: YoviaColors.goldSoft),
+                ),
+                const SizedBox(height: 5),
+                Text(text, style: const TextStyle(fontSize: 13.5, height: 1.55, color: YoviaColors.text)),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: onClose,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close_rounded, size: 16, color: YoviaColors.muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AwayStrip extends StatelessWidget {
+  const _AwayStrip({required this.until, required this.onStop});
+
+  final DateTime until;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final clock = formatClock(until);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      color: const Color(0x14C9A14A),
+      child: Row(
+        children: [
+          const Icon(Icons.bedtime_outlined, size: 15, color: YoviaColors.gold),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'يوفيا بيرد بدالك لحد $clock',
+              style: const TextStyle(fontSize: 12.5, color: YoviaColors.goldSoft),
+            ),
+          ),
+          TextButton(onPressed: onStop, child: const Text('إيقاف')),
+        ],
       ),
     );
   }
@@ -270,36 +412,6 @@ class _EmptyChats extends StatelessWidget {
               ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _AwayStrip extends StatelessWidget {
-  const _AwayStrip({required this.until, required this.onStop});
-
-  final DateTime until;
-  final VoidCallback onStop;
-
-  @override
-  Widget build(BuildContext context) {
-    final clock = formatClock(until);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-      color: const Color(0x14C9A14A),
-      child: Row(
-        children: [
-          const Icon(Icons.bedtime_outlined, size: 15, color: YoviaColors.gold),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'يوفيا بيرد بدالك لحد $clock',
-              style: const TextStyle(fontSize: 12.5, color: YoviaColors.goldSoft),
-            ),
-          ),
-          TextButton(onPressed: onStop, child: const Text('إيقاف')),
-        ],
       ),
     );
   }

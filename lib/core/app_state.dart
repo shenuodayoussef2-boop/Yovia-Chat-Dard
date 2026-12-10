@@ -28,6 +28,10 @@ class AppState extends ChangeNotifier {
   bool notifyEnabled = true;
   DateTime? awayUntil;
 
+  String? digest;
+  bool digestHidden = false;
+  Map<String, String> chatGroups = {};
+
   User? me;
   String? token;
   List<ChatItem> chats = [];
@@ -66,6 +70,9 @@ class AppState extends ChangeNotifier {
     autoSent
       ..clear()
       ..addAll(store.autoSentIds);
+    digest = store.digestDay == _todayKey ? store.digestText : null;
+    digestHidden = store.digestHidden;
+    chatGroups = store.groups;
     token = store.token;
     me = store.me;
     _messages.clear();
@@ -97,6 +104,8 @@ class AppState extends ChangeNotifier {
       await refreshChats(quiet: true);
       await _flushOutbox();
       _startPolling();
+      unawaited(refreshDigest());
+      unawaited(refreshGroups());
       notifyListeners();
     } on ApiException catch (e) {
       if (e.isAuth) {
@@ -371,6 +380,76 @@ class AppState extends ChangeNotifier {
   }
 
   // ---- Yovia AI state ---------------------------------------------------
+
+  static String get _todayKey {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  /// One model call a day: what happened across his chats, waiting at the top
+  /// of the list until he closes it.
+  Future<void> refreshDigest({bool force = false}) async {
+    if (token == null) return;
+    if (!force && digest != null && store.digestDay == _todayKey) return;
+    final today = DateTime.now();
+    final active = chats
+        .where((c) => !c.archived && c.lastAt != null && c.lastAt!.difference(today).inHours.abs() < 20)
+        .take(12)
+        .toList();
+    if (active.isEmpty) return;
+    final lines = active
+        .map((c) => '${c.displayName}: ${(c.lastBody ?? '').trim().isEmpty ? 'صورة أو مرفق' : c.lastBody!.trim()}')
+        .toList();
+    try {
+      final text = await ai.digest(lines);
+      if (text.trim().isEmpty) return;
+      digest = text.trim();
+      digestHidden = false;
+      await store.saveDigest(_todayKey, digest!);
+      notifyListeners();
+    } on AiException {
+      // A digest is optional; never show an error for it.
+    }
+  }
+
+  Future<void> hideDigest() async {
+    digestHidden = true;
+    await store.hideDigest();
+    notifyListeners();
+  }
+
+  /// Sorts the chat list into plain sections once a day, or when the list of
+  /// chats really changes. Anything unexpected leaves the list untouched.
+  Future<void> refreshGroups() async {
+    if (token == null) return;
+    final visible = chats.where((c) => !c.archived).toList();
+    if (visible.length < 6) {
+      if (chatGroups.isNotEmpty) {
+        chatGroups = {};
+        notifyListeners();
+      }
+      return;
+    }
+    final signature = '${_todayKey}:${visible.map((c) => c.id).join(',')}';
+    if (store.groupsSignature == signature && chatGroups.isNotEmpty) return;
+    final titles = visible
+        .map((c) => '${c.displayName}${(c.lastBody ?? '').trim().isEmpty ? '' : ' — ${c.lastBody!.trim()}'}')
+        .toList();
+    try {
+      final labels = await ai.groupChats(titles);
+      if (labels.isEmpty) return;
+      final map = <String, String>{};
+      labels.forEach((index, label) {
+        if (index >= 0 && index < visible.length) map[visible[index].id] = label;
+      });
+      if (map.isEmpty) return;
+      chatGroups = map;
+      await store.saveGroups(signature, map);
+      notifyListeners();
+    } on AiException {
+      // No sections is a fine outcome.
+    }
+  }
 
   Future<ChatAiSettings> settingsOf(String chatId) async {
     final cached = _chatSettings[chatId];

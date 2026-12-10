@@ -207,6 +207,53 @@ class Store {
     await saveMessages(chatId, messages);
   }
 
+  /// The last few messages across every chat, for the "ask Yovia" search.
+  Future<List<Message>> recentMessages({int limit = 60}) async {
+    final db = _db;
+    if (db == null) return const [];
+    final rows = await db.query('messages', orderBy: 'created_at desc', limit: limit);
+    return rows
+        .map((r) {
+          try {
+            return Message.fromJson(Map<String, dynamic>.from(jsonDecode(r['json'] as String) as Map));
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<Message>()
+        .toList();
+  }
+
+  String get digestDay => _prefs.getString('yovia.digest.day') ?? '';
+  String? get digestText => _prefs.getString('yovia.digest.text');
+  bool get digestHidden => _prefs.getBool('yovia.digest.hidden') ?? false;
+
+  Future<void> saveDigest(String day, String text) async {
+    await _prefs.setString('yovia.digest.day', day);
+    await _prefs.setString('yovia.digest.text', text);
+    await _prefs.setBool('yovia.digest.hidden', false);
+  }
+
+  Future<void> hideDigest() => _prefs.setBool('yovia.digest.hidden', true);
+
+  String get groupsSignature => _prefs.getString('yovia.groups.sig') ?? '';
+  Map<String, String> get groups {
+    final raw = _prefs.getString('yovia.groups');
+    if (raw == null) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  Future<void> saveGroups(String signature, Map<String, String> groups) async {
+    await _prefs.setString('yovia.groups.sig', signature);
+    await _prefs.setString('yovia.groups', jsonEncode(groups));
+  }
+
   /// Search the messages already on the phone: instant, offline, no model call.
   Future<List<Message>> searchMessages(String query, {int limit = 60}) async {
     final db = _db;
