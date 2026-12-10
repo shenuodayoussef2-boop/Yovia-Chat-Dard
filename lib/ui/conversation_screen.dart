@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -5,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 import '../app.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
+import '../core/notify.dart';
+import '../core/safety.dart';
 import '../core/yovia_ai.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -35,6 +39,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
   final Map<String, String> _translations = {};
   final Set<String> _translating = {};
 
+  List<String> _suggestions = const [];
+  bool _suggestBusy = false;
+  bool _suggestTried = false;
+  bool _riskDismissed = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -44,8 +53,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _state.openChat(widget.chatId);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await _state.openChat(widget.chatId);
+      if (!mounted) return;
+      unawaited(_loadSuggestions());
     });
   }
 
@@ -78,6 +90,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     setState(() {
       _replyTo = null;
       _draftShown = false;
+      _suggestions = const [];
     });
     final error = await _state.send(widget.chatId, body, replyToId: replyId);
     if (!mounted) return;
@@ -223,6 +236,121 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  Future<void> _loadSuggestions() async {
+    if (_suggestTried) return;
+    _suggestTried = true;
+    final messages = _state.messagesOf(widget.chatId);
+    if (messages.isEmpty) return;
+    final last = messages.last;
+    if (last.senderId == _state.me?.id || last.body.trim().isEmpty) return;
+    if (DateTime.now().difference(last.createdAt) > const Duration(hours: 12)) return;
+    setState(() => _suggestBusy = true);
+    try {
+      final out = await _ai.suggestReplies(messages, me: _myName, peer: _peerName);
+      if (!mounted) return;
+      setState(() => _suggestions = out);
+    } on AiException {
+      // Suggestions are a bonus; if Yovia is unreachable the chat just stays as it is.
+    } finally {
+      if (mounted) setState(() => _suggestBusy = false);
+    }
+  }
+
+  Future<void> _setReminder(Message message) async {
+    final now = DateTime.now();
+    final custom = DateTime.fromMillisecondsSinceEpoch(0);
+    final choice = await showModalBottomSheet<DateTime>(
+      context: context,
+      backgroundColor: YoviaColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _SheetHandle(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Row(
+                children: [
+                  Icon(Icons.alarm_rounded, size: 18, color: YoviaColors.gold),
+                  SizedBox(width: 8),
+                  Text('فكّرني بالرسالة دي',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: YoviaColors.text)),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.schedule_rounded, color: YoviaColors.goldSoft),
+              title: const Text('بعد ساعة', style: TextStyle(fontSize: 15.5)),
+              onTap: () => Navigator.of(context).pop(now.add(const Duration(hours: 1))),
+            ),
+            ListTile(
+              leading: const Icon(Icons.schedule_rounded, color: YoviaColors.goldSoft),
+              title: const Text('بعد ٣ ساعات', style: TextStyle(fontSize: 15.5)),
+              onTap: () => Navigator.of(context).pop(now.add(const Duration(hours: 3))),
+            ),
+            ListTile(
+              leading: const Icon(Icons.wb_sunny_outlined, color: YoviaColors.goldSoft),
+              title: const Text('بكرة الصبح ٩', style: TextStyle(fontSize: 15.5)),
+              onTap: () => Navigator.of(context)
+                  .pop(DateTime(now.year, now.month, now.day + 1, 9)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.event_outlined, color: YoviaColors.goldSoft),
+              title: const Text('وقت تاني…', style: TextStyle(fontSize: 15.5)),
+              onTap: () => Navigator.of(context).pop(custom),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    var when = choice;
+    if (when.millisecondsSinceEpoch == 0) {
+      final date = await showDatePicker(
+        context: context,
+        initialDate: DateTime.now().add(const Duration(hours: 1)),
+        firstDate: DateTime.now(),
+        lastDate: DateTime.now().add(const Duration(days: 365)),
+      );
+      if (date == null || !mounted) return;
+      final time = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay.fromDateTime(DateTime.now().add(const Duration(hours: 1))),
+      );
+      if (time == null) return;
+      when = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    }
+    if (when.isBefore(DateTime.now())) {
+      _snack('الوقت ده عدّى، اختار وقت جاي');
+      return;
+    }
+
+    await Notify.askPermission();
+    final body = message.body.trim().isEmpty ? '📷 صورة' : message.body.trim();
+    final ok = await Notify.scheduleAt(
+      when,
+      title: 'تذكير من يوفيا · ${_peerName}',
+      body: body.length > 140 ? '${body.substring(0, 140)}…' : body,
+    );
+    if (!mounted) return;
+    final clock = formatClock(when);
+    final today = DateTime(now.year, now.month, now.day);
+    final days = DateTime(when.year, when.month, when.day).difference(today).inDays;
+    final label = days == 0
+        ? 'الساعة $clock'
+        : days == 1
+            ? 'بكرة $clock'
+            : '${when.day}/${when.month} الساعة $clock';
+    _snack(ok
+        ? 'هفكرك $label'
+        : 'مش قادر أحدد التذكير، اتأكد إن إشعارات يوفيا شغالة');
+  }
+
   Future<void> _openMessageMenu(Message message) async {
     final hasTranslation = _translations.containsKey(message.id);
     final action = await showModalBottomSheet<String>(
@@ -248,6 +376,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
               title: const Text('رد', style: TextStyle(fontSize: 15.5)),
               onTap: () => Navigator.of(context).pop('reply'),
             ),
+            ListTile(
+              leading: const Icon(Icons.alarm_add_rounded, color: YoviaColors.goldSoft),
+              title: const Text('فكّرني بالرسالة', style: TextStyle(fontSize: 15.5)),
+              onTap: () => Navigator.of(context).pop('remind'),
+            ),
             if (message.body.trim().isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.copy_rounded, color: YoviaColors.goldSoft),
@@ -264,6 +397,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
         await _translate(message);
       case 'reply':
         setState(() => _replyTo = message);
+      case 'remind':
+        await _setReminder(message);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: message.body));
         _snack('اتنسخت');
@@ -278,6 +413,16 @@ class _ConversationScreenState extends State<ConversationScreen> {
     final chat = state.chatById(widget.chatId);
     final messages = state.messagesOf(widget.chatId);
     final me = state.me;
+
+    String? risk;
+    if (!(chat?.isGroup ?? false) && !(chat?.isAssistant ?? false) && !_riskDismissed) {
+      for (final m in messages.reversed) {
+        if (m.senderId == me?.id) break;
+        if (m.body.trim().isEmpty) continue;
+        risk = Safety.riskOf(m.body);
+        if (risk != null) break;
+      }
+    }
 
     if (messages.length != _lastCount) {
       final jump = _lastCount < 0 || messages.length > _lastCount;
@@ -396,6 +541,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     },
                   ),
           ),
+          if (risk != null)
+            _RiskStrip(text: risk, onClose: () => setState(() => _riskDismissed = true)),
+          if (_suggestions.isNotEmpty)
+            _SuggestionRow(
+              suggestions: _suggestions,
+              onPick: (text) {
+                _text.text = text;
+                _text.selection = TextSelection.collapsed(offset: text.length);
+                setState(() {
+                  _draftShown = false;
+                  _suggestions = const [];
+                });
+              },
+            ),
           _Composer(
             controller: _text,
             replyTo: _replyTo,
@@ -859,6 +1018,105 @@ class _Composer extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SuggestionRow extends StatelessWidget {
+  const _SuggestionRow({required this.suggestions, required this.onPick});
+
+  final List<String> suggestions;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded, size: 12, color: YoviaColors.gold),
+              const SizedBox(width: 5),
+              Text(
+                'ردود جاهزة من يوفيا',
+                style: TextStyle(fontSize: 11, color: YoviaColors.goldSoft.withValues(alpha: 0.9)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final text in suggestions)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => onPick(text),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: YoviaColors.surface2,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0x33C9A14A)),
+                        ),
+                        child: Text(
+                          text,
+                          style: const TextStyle(fontSize: 13.5, color: YoviaColors.text),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RiskStrip extends StatelessWidget {
+  const _RiskStrip({required this.text, required this.onClose});
+
+  final String text;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+      decoration: BoxDecoration(
+        color: const Color(0x1AE5484D),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0x55E5484D)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1, left: 6),
+            child: Icon(Icons.shield_outlined, size: 15, color: YoviaColors.danger),
+          ),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 12.5, height: 1.5, color: YoviaColors.text),
+            ),
+          ),
+          IconButton(
+            onPressed: onClose,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close_rounded, size: 15, color: YoviaColors.muted),
+          ),
+        ],
       ),
     );
   }

@@ -143,6 +143,30 @@ class Store {
     await saveMessages(chatId, messages);
   }
 
+  /// Search the messages already on the phone: instant, offline, no model call.
+  Future<List<Message>> searchMessages(String query, {int limit = 60}) async {
+    final db = _db;
+    final q = query.trim();
+    if (db == null || q.isEmpty) return const [];
+    final rows = await db.query(
+      'messages',
+      where: 'json LIKE ?',
+      whereArgs: ['%${q.replaceAll('%', '')}%'],
+      orderBy: 'created_at desc',
+      limit: limit,
+    );
+    return rows
+        .map((r) {
+          try {
+            return Message.fromJson(Map<String, dynamic>.from(jsonDecode(r['json'] as String) as Map));
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<Message>()
+        .toList();
+  }
+
   // ---- outbox -----------------------------------------------------------
 
   Future<OutboxItem> enqueue(String chatId, String body, {String? replyToId, String? imagePath}) async {

@@ -37,6 +37,10 @@ Future<void> main() async {
 
   await run('summary', () => ai.summarize(thread, me: 'يوسف', peer: 'Ahmed'));
   await run('draft', () => ai.draftReply(thread, me: 'يوسف', peer: 'Ahmed'));
+  await run('suggestions', () async {
+    final list = await ai.suggestReplies(thread, me: 'يوسف', peer: 'Ahmed');
+    return list.map((e) => '- $e').join('\n');
+  });
   await run('translate ar->en', () => ai.translate('هبعتلك الفاتورة قبل الاجتماع بكرة'));
   await run('translate en->ar', () => ai.translate('Can you also share the invoice before the meeting?'));
 }

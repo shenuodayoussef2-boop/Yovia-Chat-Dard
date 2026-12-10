@@ -4,6 +4,7 @@ import '../app.dart';
 import '../core/models.dart';
 import 'conversation_screen.dart';
 import 'new_chat_screen.dart';
+import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -98,7 +99,7 @@ class _Header extends StatelessWidget {
           IconButton(
             tooltip: 'بحث',
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const NewChatScreen()),
+              MaterialPageRoute(builder: (_) => const SearchScreen()),
             ),
             icon: const Icon(Icons.search_rounded, color: YoviaColors.text),
           ),

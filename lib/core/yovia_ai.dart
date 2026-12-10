@@ -89,6 +89,30 @@ class YoviaAi {
     );
   }
 
+  /// Two or three short replies he could send right now, in his own voice.
+  Future<List<String>> suggestReplies(List<Message> messages, {required String me, required String peer}) async {
+    final transcript = _transcript(messages, me: me, peer: peer, limit: 12);
+    final reply = await _ask(
+      'اقترح ٣ ردود قصيرة جدًا بالمصري يقدر "$me" يبعتها دلوقتي في المحادثة دي، '
+      'كل رد مختلف عن التاني في المعنى (واحد موافق، واحد بيسأل، واحد بيحدد حاجة). '
+      'كل رد في سطر لوحده، أقل من ١٠ كلمات، من غير ترقيم ولا شرح ولا علامات تنصيص.\n\n'
+      'المحادثة:\n$transcript',
+    );
+    final out = <String>[];
+    for (final raw in reply.split('\n')) {
+      var line = raw.trim();
+      line = line.replaceFirst(RegExp(r'^[-*•\d.،)\s]+'), '').trim();
+      if (line.length > 1 && (line.startsWith('"') && line.endsWith('"'))) {
+        line = line.substring(1, line.length - 1).trim();
+      }
+      if (line.isEmpty || line.length > 90) continue;
+      if (out.any((e) => e == line)) continue;
+      out.add(line);
+      if (out.length == 3) break;
+    }
+    return out;
+  }
+
   /// Arabic in, English out; anything else in, Egyptian Arabic out.
   Future<String> translate(String text) async {
     return _ask(
