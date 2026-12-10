@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../app.dart';
 import '../core/app_state.dart';
+import '../core/api.dart';
 import '../core/chat_settings.dart';
 import '../core/extract.dart';
 import '../core/models.dart';
@@ -13,6 +14,7 @@ import '../core/notify.dart';
 import '../core/safety.dart';
 import '../core/when_parse.dart';
 import '../core/yovia_ai.dart';
+import 'group_notice.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -703,6 +705,91 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  // ---- group invite -----------------------------------------------------
+
+  void _toast(String text) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _showInvite() async {
+    String link;
+    try {
+      link = (await _state.api.invite(widget.chatId)).url;
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.status == 403 ? 'رابط الدعوة متاح للمشرفين بس.' : e.message);
+      return;
+    }
+    if (!mounted || link.isEmpty) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: YoviaColors.surface,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('رابط دعوة الجروب', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            const Text('أي حد معاه الرابط يقدر ينضم. ابعته للناس اللي انت عايزهم بس.',
+                style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: YoviaColors.surface2, borderRadius: BorderRadius.circular(12)),
+              child: SelectableText(link, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 12.5)),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: link));
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                if (mounted) _toast('اتنسخ الرابط');
+              },
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              label: const Text('نسخ الرابط'),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                try {
+                  await _state.api.invite(widget.chatId, reset: true);
+                  if (mounted) _toast('الرابط القديم اتلغى. افتح القايمة تاني تجيب الجديد.');
+                } on ApiException catch (e) {
+                  if (mounted) _toast(e.status == 403 ? 'تغيير الرابط للمشرفين بس.' : e.message);
+                }
+              },
+              child: const Text('إلغاء الرابط وعمل رابط جديد', style: TextStyle(color: YoviaColors.danger)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmLeave() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('مغادرة الجروب؟'),
+        content: const Text('هتخرج من الجروب وتختفي المحادثة من عندك.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('مغادرة')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final err = await _state.leaveGroup(widget.chatId);
+    if (!mounted) return;
+    if (err != null) {
+      _toast(err);
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
   // ---- build -----------------------------------------------------------
 
   @override
@@ -710,6 +797,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     final state = AppScope.of(context);
     final chat = state.chatById(widget.chatId);
     final messages = state.messagesOf(widget.chatId);
+    final thread = state.threadOf(widget.chatId);
     final me = state.me;
 
     WhenGuess? guessOf() {
@@ -805,6 +893,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 _toggleAwayReply();
               } else if (value == 'autotranslate') {
                 _toggleAutoTranslate();
+              } else if (value == 'invite') {
+                _showInvite();
+              } else if (value == 'leave') {
+                _confirmLeave();
               } else if (value == 'archive') {
                 _state.setArchived(widget.chatId, true);
                 Navigator.of(context).maybePop();
@@ -843,7 +935,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   ],
                 ),
               ),
+              if (chat?.isGroup ?? false)
+                const PopupMenuItem(value: 'invite', child: Text('رابط دعوة الجروب')),
               const PopupMenuItem(value: 'archive', child: Text('أرشفة المحادثة')),
+              if (chat?.isGroup ?? false)
+                const PopupMenuItem(value: 'leave', child: Text('مغادرة الجروب')),
             ],
           ),
         ],
@@ -858,7 +954,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
               onClose: () => setState(() => _summary = null),
             ),
           Expanded(
-            child: messages.isEmpty
+            child: thread.isEmpty
                 ? const Center(
                     child: Text(
                       'ابدأ المحادثة بأول رسالة',
@@ -868,15 +964,27 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                    itemCount: messages.length,
+                    itemCount: thread.length,
                     itemBuilder: (context, index) {
-                      final message = messages[index];
-                      final previous = index > 0 ? messages[index - 1] : null;
+                      final message = thread[index];
+                      final previous = index > 0 ? thread[index - 1] : null;
                       final showDay = previous == null ||
                           !_sameDay(previous.createdAt, message.createdAt);
                       return Column(
                         children: [
                           if (showDay) _DayHeader(time: message.createdAt),
+                          if (message.isEvent)
+                            GroupNotice(
+                              text: groupNoticeText(
+                                message.eventType == 'member_left'
+                                    ? GroupNoticeKind.left
+                                    : (message.eventVia == 'invite_link'
+                                        ? GroupNoticeKind.joinedViaLink
+                                        : GroupNoticeKind.joined),
+                                message.actorName,
+                              ),
+                            )
+                          else
                           _Bubble(
                             message: message,
                             mine: message.senderId == me?.id,

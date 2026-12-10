@@ -5,6 +5,7 @@ import '../core/app_state.dart';
 import '../core/models.dart';
 import 'conversation_screen.dart';
 import 'new_chat_screen.dart';
+import 'join_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
@@ -267,6 +268,13 @@ class _Header extends StatelessWidget {
               MaterialPageRoute(builder: (_) => const SearchScreen()),
             ),
             icon: const Icon(Icons.search_rounded, color: YoviaColors.text),
+          ),
+          IconButton(
+            tooltip: 'الانضمام برابط',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const JoinScreen()),
+            ),
+            icon: const Icon(Icons.link_rounded, color: YoviaColors.text),
           ),
           const SizedBox(width: 2),
           InkWell(

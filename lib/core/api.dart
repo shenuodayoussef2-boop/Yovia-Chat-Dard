@@ -247,6 +247,30 @@ class YoviaApi {
     return (res['conversation_id'] ?? '').toString();
   }
 
+  Future<({String code, String url})> invite(String chatId, {bool reset = false}) async {
+    final res = reset
+        ? await _json('POST', '/api/chats/$chatId/invite/reset')
+        : await _json('GET', '/api/chats/$chatId/invite');
+    return (code: (res['code'] ?? '').toString(), url: (res['url'] ?? '').toString());
+  }
+
+  Future<InvitePreview> invitePreview(String code) async {
+    final res = await _json('GET', '/api/invites/$code');
+    return InvitePreview(
+      conversationId: res['conversation_id']?.toString(),
+      title: (res['title'] ?? '').toString(),
+      memberCount: int.tryParse('${res['member_count'] ?? 0}') ?? 0,
+      alreadyMember: res['already_member'] == true,
+    );
+  }
+
+  Future<String> joinInvite(String code) async {
+    final res = await _json('POST', '/api/invites/$code/join');
+    return (res['conversation_id'] ?? '').toString();
+  }
+
+  Future<void> leaveGroup(String chatId) => _json('POST', '/api/chats/$chatId/leave');
+
   Future<List<User>> users(String query) async {
     final res = await _json('GET', '/api/users', query: {'q': query});
     final list = (res['users'] as List?) ?? const [];
@@ -270,4 +294,29 @@ class YoviaApi {
       return false;
     }
   }
+}
+
+
+class InvitePreview {
+  const InvitePreview({
+    required this.conversationId,
+    required this.title,
+    required this.memberCount,
+    required this.alreadyMember,
+  });
+  final String? conversationId;
+  final String title;
+  final int memberCount;
+  final bool alreadyMember;
+}
+
+/// Pulls the invite code out of a pasted link (".../#/join/<code>", with or
+/// without the host) or a bare code. Returns null when it does not look like one.
+String? inviteCodeFrom(String input) {
+  final t = input.trim();
+  if (t.isEmpty) return null;
+  final m = RegExp(r'/join/([A-Za-z0-9_\-]{16,64})').firstMatch(t);
+  if (m != null) return m.group(1);
+  if (RegExp(r'^[A-Za-z0-9_\-]{22}$').hasMatch(t)) return t;
+  return null;
 }

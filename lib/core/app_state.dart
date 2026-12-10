@@ -54,7 +54,13 @@ class AppState extends ChangeNotifier {
 
   bool get loggedIn => token != null && me != null;
 
-  List<Message> messagesOf(String chatId) => _messages[chatId] ?? const [];
+  /// Real messages only: group notices never feed previews, search, the
+  /// waiting list, AI prompts or auto replies.
+  List<Message> messagesOf(String chatId) =>
+      (_messages[chatId] ?? const <Message>[]).where((m) => !m.isEvent).toList();
+
+  /// Everything shown in the thread, notices included.
+  List<Message> threadOf(String chatId) => _messages[chatId] ?? const [];
 
   ChatItem? chatById(String id) {
     for (final c in chats) {
@@ -233,7 +239,7 @@ class AppState extends ChangeNotifier {
       await store.replaceMessages(chatId, fresh);
       _setOnline(true);
 
-      final incoming = merged.where((m) => !known.contains(m.id) && m.senderId != me?.id).toList();
+      final incoming = merged.where((m) => !known.contains(m.id) && m.senderId != me?.id && !m.isEvent).toList();
       if (incoming.isNotEmpty && openChatId != chatId && _notifyReady && notifyEnabled) {
         final chat = chatById(chatId);
         final last = incoming.last;
@@ -631,6 +637,20 @@ class AppState extends ChangeNotifier {
       final id = await api.createGroup(title, memberIds);
       await refreshChats(quiet: true);
       return id.isEmpty ? null : id;
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  /// Returns null on success, else an Arabic message.
+  Future<String?> leaveGroup(String chatId) async {
+    try {
+      await api.leaveGroup(chatId);
+      chats = chats.where((c) => c.id != chatId).toList();
+      _messages.remove(chatId);
+      notifyListeners();
+      unawaited(refreshChats(quiet: true));
+      return null;
     } on ApiException catch (e) {
       return e.message;
     }

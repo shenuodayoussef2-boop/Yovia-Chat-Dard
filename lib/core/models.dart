@@ -195,6 +195,10 @@ class Message {
   final bool delivered;
   final bool read;
   final SendState state;
+  /// Group notice rows (member_joined / member_left). Empty for ordinary messages.
+  final String eventType;
+  final String? eventVia;
+  final String actorName;
 
   const Message({
     required this.id,
@@ -213,9 +217,23 @@ class Message {
     this.delivered = false,
     this.read = false,
     this.state = SendState.sent,
+    this.eventType = '',
+    this.eventVia,
+    this.actorName = '',
   });
 
-  factory Message.fromJson(Map<String, dynamic> j) => Message(
+  bool get isEvent => eventType.isNotEmpty;
+
+  factory Message.fromJson(Map<String, dynamic> j) {
+    final ev = j['event'] is Map ? Map<String, dynamic>.from(j['event'] as Map) : null;
+    final isEv = j['kind'] == 'event' && ev != null;
+    return Message._from(j, isEv ? ev : null);
+  }
+
+  factory Message._from(Map<String, dynamic> j, Map<String, dynamic>? ev) => Message(
+        eventType: (ev?['type'] ?? '').toString(),
+        eventVia: ev?['via']?.toString(),
+        actorName: (ev?['actor_name'] ?? '').toString(),
         id: (j['id'] ?? '').toString(),
         conversationId: (j['conversation_id'] ?? '').toString(),
         senderId: (j['sender_id'] ?? '').toString(),
@@ -251,6 +269,9 @@ class Message {
         'reply': reply?.toJson(),
         'delivered': delivered,
         'read': read,
+        if (isEvent) 'kind': 'event',
+        if (isEvent)
+          'event': {'type': eventType, 'via': eventVia, 'actor_name': actorName},
       };
 
   Message copyWith({
@@ -279,6 +300,9 @@ class Message {
         delivered: delivered ?? this.delivered,
         read: read ?? this.read,
         state: state ?? this.state,
+        eventType: eventType,
+        eventVia: eventVia,
+        actorName: actorName,
       );
 
   bool get isPending => state != SendState.sent;
