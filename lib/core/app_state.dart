@@ -60,7 +60,9 @@ class AppState extends ChangeNotifier {
       (_messages[chatId] ?? const <Message>[]).where((m) => !m.isEvent).toList();
 
   /// Everything shown in the thread, notices included.
-  List<Message> threadOf(String chatId) => _messages[chatId] ?? const [];
+  List<Message> threadOf(String chatId) => (_messages[chatId] ?? const <Message>[])
+      .where((m) => !m.isEvent || m.eventType == 'member_joined' || m.eventType == 'member_left')
+      .toList();
 
   ChatItem? chatById(String id) {
     for (final c in chats) {

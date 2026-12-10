@@ -107,8 +107,46 @@ class _JoinScreenState extends State<JoinScreen> {
   }
 
   @override
+  Widget build(BuildContext context) => JoinView(
+        controller: _ctrl,
+        preview: _preview,
+        error: _error,
+        busy: _busy,
+        onPaste: _paste,
+        onLook: _look,
+        onJoin: _join,
+      );
+}
+
+class JoinView extends StatelessWidget {
+  const JoinView({
+    super.key,
+    required this.controller,
+    required this.preview,
+    required this.error,
+    required this.busy,
+    required this.onPaste,
+    required this.onLook,
+    required this.onJoin,
+  });
+
+  final TextEditingController controller;
+  final InvitePreview? preview;
+  final String? error;
+  final bool busy;
+  final VoidCallback onPaste;
+  final VoidCallback onLook;
+  final VoidCallback onJoin;
+
+  @override
   Widget build(BuildContext context) {
-    final p = _preview;
+    final p = preview;
+    final _ctrl = controller;
+    final _busy = busy;
+    final _error = error;
+    final _paste = onPaste;
+    final _look = onLook;
+    final _join = onJoin;
     return Scaffold(
       appBar: AppBar(title: const Text('الانضمام برابط')),
       body: Padding(
@@ -119,6 +157,9 @@ class _JoinScreenState extends State<JoinScreen> {
             TextField(
               controller: _ctrl,
               onSubmitted: (_) => _look(),
+              maxLines: 2,
+              minLines: 1,
+              textDirection: TextDirection.ltr,
               textInputAction: TextInputAction.go,
               decoration: InputDecoration(
                 hintText: 'الصق لينك الدعوة هنا',

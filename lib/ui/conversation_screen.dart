@@ -15,6 +15,7 @@ import '../core/safety.dart';
 import '../core/when_parse.dart';
 import '../core/yovia_ai.dart';
 import 'group_notice.dart';
+import 'invite_sheet.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -724,46 +725,22 @@ class _ConversationScreenState extends State<ConversationScreen> {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: YoviaColors.surface,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('رابط دعوة الجروب', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            const Text('أي حد معاه الرابط يقدر ينضم. ابعته للناس اللي انت عايزهم بس.',
-                style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: YoviaColors.surface2, borderRadius: BorderRadius.circular(12)),
-              child: SelectableText(link, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 12.5)),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: link));
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                if (mounted) _toast('اتنسخ الرابط');
-              },
-              icon: const Icon(Icons.copy_rounded, size: 18),
-              label: const Text('نسخ الرابط'),
-            ),
-            TextButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                try {
-                  await _state.api.invite(widget.chatId, reset: true);
-                  if (mounted) _toast('الرابط القديم اتلغى. افتح القايمة تاني تجيب الجديد.');
-                } on ApiException catch (e) {
-                  if (mounted) _toast(e.status == 403 ? 'تغيير الرابط للمشرفين بس.' : e.message);
-                }
-              },
-              child: const Text('إلغاء الرابط وعمل رابط جديد', style: TextStyle(color: YoviaColors.danger)),
-            ),
-          ],
-        ),
+      builder: (ctx) => InviteSheet(
+        link: link,
+        onCopy: () async {
+          await Clipboard.setData(ClipboardData(text: link));
+          if (ctx.mounted) Navigator.of(ctx).pop();
+          if (mounted) _toast('اتنسخ الرابط');
+        },
+        onReset: () async {
+          Navigator.of(ctx).pop();
+          try {
+            await _state.api.invite(widget.chatId, reset: true);
+            if (mounted) _toast('الرابط القديم اتلغى. افتح القايمة تاني تجيب الجديد.');
+          } on ApiException catch (e) {
+            if (mounted) _toast(e.status == 403 ? 'تغيير الرابط للمشرفين بس.' : e.message);
+          }
+        },
       ),
     );
   }
