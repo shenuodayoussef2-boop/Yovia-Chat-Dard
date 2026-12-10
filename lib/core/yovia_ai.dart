@@ -113,6 +113,54 @@ class YoviaAi {
     return out;
   }
 
+  /// Translate several messages in one call, so a whole conversation costs one
+  /// request instead of one per message.
+  Future<List<String>> translateMany(List<String> texts) async {
+    if (texts.isEmpty) return const [];
+    final buffer = StringBuffer(
+      'ترجم كل رسالة من الرسايل دي. العربي يترجم إنجليزي، وأي لغة تانية تترجم مصري. '
+      'رجّع الترجمة في سطر مرقّم بنفس رقم الرسالة بالظبط، من غير أي كلام تاني.\n\n',
+    );
+    for (var i = 0; i < texts.length; i++) {
+      final body = texts[i].length > 600 ? texts[i].substring(0, 600) : texts[i];
+      buffer.writeln('${i + 1}. $body');
+    }
+    final reply = await _ask(buffer.toString());
+    final out = List<String>.filled(texts.length, '');
+    for (final line in reply.split('\n')) {
+      final match = RegExp(r'^\s*(\d{1,2})\s*[.)-]\s*(.+)$').firstMatch(line);
+      if (match == null) continue;
+      final index = int.tryParse(match.group(1)!) ?? 0;
+      if (index < 1 || index > texts.length) continue;
+      final text = match.group(2)!.trim();
+      if (text.isEmpty) continue;
+      out[index - 1] = text;
+    }
+    return out;
+  }
+
+  /// A short reply for while he is away: his voice, nothing promised.
+  Future<String> awayReply(List<Message> messages, {required String me, required String peer}) async {
+    final last = messages.reversed.firstWhere(
+      (m) => !m.deleted && m.body.trim().isNotEmpty,
+      orElse: () => Message(
+        id: '',
+        conversationId: '',
+        senderId: '',
+        senderName: '',
+        createdAt: DateTime.now(),
+      ),
+    );
+    final incoming = last.body.trim().length > 300 ? last.body.trim().substring(0, 300) : last.body.trim();
+    return _ask(
+      'اكتب رسالة واحدة قصيرة جدًا من "$me" لـ"$peer" بالمصري، بصيغة المتكلم (أنا)، '
+      'يقوله فيها إنه مش موجود دلوقتي وهيرد عليه أول ما يرجع، ولو الرسالة فيها سؤال قول إنه هيرد عليه بالتفصيل. '
+      'سطر واحد، دافي ومختصر، من غير أي وعد بميعاد ومن غير أي معلومة. '
+      'رجّع نص الرسالة بس من غير اسم المرسل ولا علامات تنصيص.\n\n'
+      'آخر رسالة من $peer:\n${incoming.isEmpty ? '(مفيش نص)' : incoming}',
+    );
+  }
+
   /// Arabic in, English out; anything else in, Egyptian Arabic out.
   Future<String> translate(String text) async {
     return _ask(

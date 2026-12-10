@@ -12,6 +12,8 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final me = state.me;
+    final awayUntil = state.awayUntil;
+    final away = awayUntil != null && awayUntil.isAfter(DateTime.now());
 
     return Scaffold(
       appBar: AppBar(title: const Text('الإعدادات')),
@@ -49,11 +51,48 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const _SectionTitle('لما تكون مش موجود'),
+          SwitchListTile(
+            value: away,
+            onChanged: (value) => _setAway(context, value),
+            activeThumbColor: YoviaColors.gold,
+            secondary: const Icon(Icons.bedtime_outlined, color: YoviaColors.goldSoft),
+            title: const Text('يوفيا ترد بدالك', style: TextStyle(fontSize: 15)),
+            subtitle: Text(
+              away
+                  ? 'شغال لحد ${formatClock(awayUntil)}. بيرد على الرسايل الفردية بس، بلطف ومن غير أي وعود.'
+                  : 'لما تكون مش موجود، يوفيا بيرد على الرسايل الفردية بلطف ويقول إنك هترد أول ما ترجع.',
+              style: const TextStyle(fontSize: 12, color: YoviaColors.muted, height: 1.4),
+            ),
+          ),
+          if (away)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  _DurationChip(
+                    label: 'ساعة',
+                    onTap: () => state.setAwayUntil(DateTime.now().add(const Duration(hours: 1))),
+                  ),
+                  _DurationChip(
+                    label: '٣ ساعات',
+                    onTap: () => state.setAwayUntil(DateTime.now().add(const Duration(hours: 3))),
+                  ),
+                  _DurationChip(
+                    label: 'لآخر اليوم',
+                    onTap: () {
+                      final now = DateTime.now();
+                      state.setAwayUntil(DateTime(now.year, now.month, now.day, 23, 59));
+                    },
+                  ),
+                ],
+              ),
+            ),
           const _SectionTitle('الرسايل'),
           SwitchListTile(
-            value: true,
-            onChanged: (value) => _toggleReceipts(context, value),
+            value: state.notifyEnabled,
+            onChanged: (value) => state.setNotifyEnabled(value),
             activeThumbColor: YoviaColors.gold,
             title: const Text('إشعارات الرسايل', style: TextStyle(fontSize: 15)),
             subtitle: const Text(
@@ -79,6 +118,16 @@ class SettingsScreen extends StatelessWidget {
           ),
           const _SectionTitle('الخصوصية'),
           SwitchListTile(
+            value: me?.readReceipts ?? true,
+            onChanged: (value) => _toggleReceipts(context, value),
+            activeThumbColor: YoviaColors.gold,
+            title: const Text('إيصالات القراءة', style: TextStyle(fontSize: 15)),
+            subtitle: const Text(
+              'الناس تشوف علامتين لما تقرا رسالتهم',
+              style: TextStyle(fontSize: 12, color: YoviaColors.muted),
+            ),
+          ),
+          SwitchListTile(
             value: me?.lastSeenVisible ?? true,
             onChanged: (value) => _toggleLastSeen(context, value),
             activeThumbColor: YoviaColors.gold,
@@ -93,7 +142,7 @@ class SettingsScreen extends StatelessWidget {
             leading: Icon(Icons.info_outline_rounded, color: YoviaColors.goldSoft),
             title: Text('يوفيا شات', style: TextStyle(fontSize: 15)),
             subtitle: Text(
-              'نسخة الأندرويد · 0.2.0 · نفس حساب يوفيا',
+              'نسخة الأندرويد · 0.4.0 · نفس حساب يوفيا',
               style: TextStyle(fontSize: 12, color: YoviaColors.muted),
             ),
           ),
@@ -137,6 +186,15 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _setAway(BuildContext context, bool value) async {
+    final state = AppScope.read(context);
+    if (!value) {
+      await state.setAwayUntil(null);
+      return;
+    }
+    await state.setAwayUntil(DateTime.now().add(const Duration(hours: 3)));
+  }
+
   Future<void> _toggleReceipts(BuildContext context, bool value) async {
     final state = AppScope.read(context);
     final error = await state.saveProfile(readReceipts: value);
@@ -173,6 +231,30 @@ class SettingsScreen extends StatelessWidget {
       await state.logout();
       if (context.mounted) Navigator.of(context).popUntil((route) => route.isFirst);
     }
+  }
+}
+
+class _DurationChip extends StatelessWidget {
+  const _DurationChip({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: YoviaColors.surface2,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0x33C9A14A)),
+        ),
+        child: Text(label, style: const TextStyle(fontSize: 12.5, color: YoviaColors.text)),
+      ),
+    );
   }
 }
 

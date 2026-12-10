@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../app.dart';
 import '../core/app_state.dart';
+import '../core/chat_settings.dart';
 import '../core/models.dart';
 import '../core/notify.dart';
 import '../core/safety.dart';
@@ -39,6 +40,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
   final Map<String, String> _translations = {};
   final Set<String> _translating = {};
 
+  ChatAiSettings? _settings;
+  bool _autoBusy = false;
+  int _lastAutoCount = -1;
+
   List<String> _suggestions = const [];
   bool _suggestBusy = false;
   bool _suggestTried = false;
@@ -57,7 +62,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
       if (!mounted) return;
       await _state.openChat(widget.chatId);
       if (!mounted) return;
+      final settings = await _state.settingsOf(widget.chatId);
+      if (!mounted) return;
+      setState(() {
+        _settings = settings;
+        for (final m in _state.messagesOf(widget.chatId)) {
+          final cached = _state.cachedTranslation(m.id);
+          if (cached != null) _translations[m.id] = cached;
+        }
+      });
       unawaited(_loadSuggestions());
+      if (settings.autoTranslate) unawaited(_autoTranslateIncoming());
     });
   }
 
@@ -81,9 +96,32 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
   // ---- sending ---------------------------------------------------------
 
+  bool _looksArabic(String text) => RegExp(r'[\u0600-\u06FF]').hasMatch(text);
+
   Future<void> _send() async {
-    final body = _text.text.trim();
-    if (body.isEmpty || _sending) return;
+    final typed = _text.text.trim();
+    if (typed.isEmpty || _sending) return;
+
+    // With auto-translate on, he writes Arabic and the other side reads their
+    // language. He sees the exact words before they go out.
+    var body = typed;
+    if (_settings?.autoTranslate == true && _looksArabic(typed)) {
+      setState(() => _sending = true);
+      String translated;
+      try {
+        translated = await _ai.translate(typed);
+      } on AiException catch (e) {
+        if (mounted) setState(() => _sending = false);
+        _snack(e.message);
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _sending = false);
+      final ok = await _confirmOutgoing(typed, translated);
+      if (ok != true) return;
+      body = translated;
+    }
+
     setState(() => _sending = true);
     final replyId = _replyTo?.id;
     _text.clear();
@@ -233,6 +271,125 @@ class _ConversationScreenState extends State<ConversationScreen> {
       _snack(e.message);
     } finally {
       if (mounted) setState(() => _translating.remove(message.id));
+    }
+  }
+
+  Future<bool?> _confirmOutgoing(String original, String translated) {
+    return showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: YoviaColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SheetHandle(),
+              const Text(
+                'هيتبعت بالإنجليزي',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: YoviaColors.goldSoft),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                translated,
+                style: const TextStyle(fontSize: 15, height: 1.5, color: YoviaColors.text),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'اللي كتبته: $original',
+                style: const TextStyle(fontSize: 12, color: YoviaColors.muted, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => Navigator.of(context).pop(false),
+                      child: const Text('أعدّل'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(context).pop(true),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                      child: const Text('ابعت'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _autoTranslateIncoming() async {
+    if (_autoBusy) return;
+    final messages = _state.messagesOf(widget.chatId);
+    final meId = _state.me?.id;
+    final todo = <Message>[];
+    for (final m in messages.reversed) {
+      if (m.senderId == meId || m.deleted) continue;
+      final body = m.body.trim();
+      if (body.isEmpty) continue;
+      if (_translations.containsKey(m.id) || _translating.contains(m.id)) continue;
+      todo.add(m);
+      if (todo.length == 10) break;
+    }
+    if (todo.isEmpty) return;
+    _autoBusy = true;
+    setState(() {
+      for (final m in todo) {
+        _translating.add(m.id);
+      }
+    });
+    try {
+      final out = await _ai.translateMany(todo.map((m) => m.body).toList());
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < todo.length && i < out.length; i++) {
+          final text = out[i].trim();
+          if (text.isEmpty) continue;
+          _translations[todo[i].id] = text;
+        }
+      });
+      for (var i = 0; i < todo.length && i < out.length; i++) {
+        final text = out[i].trim();
+        if (text.isEmpty) continue;
+        unawaited(_state.cacheTranslation(todo[i].id, text));
+      }
+    } on AiException {
+      // Nothing to show; the chat stays readable as it is.
+    } finally {
+      _autoBusy = false;
+      if (mounted) {
+        setState(() {
+          for (final m in todo) {
+            _translating.remove(m.id);
+          }
+        });
+      }
+    }
+  }
+
+  Future<void> _toggleAutoTranslate() async {
+    final settings = _settings ?? ChatAiSettings();
+    settings.autoTranslate = !settings.autoTranslate;
+    await _state.saveChatSettings(widget.chatId, settings);
+    if (!mounted) return;
+    setState(() => _settings = settings);
+    if (settings.autoTranslate) {
+      unawaited(_autoTranslateIncoming());
+      _snack('الترجمة التلقائية شغالة في المحادثة دي');
+    } else {
+      setState(() => _translations.clear());
+      _snack('الترجمة التلقائية اتقفلت');
     }
   }
 
@@ -424,6 +581,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
       }
     }
 
+    if (_settings?.autoTranslate == true && messages.length != _lastAutoCount) {
+      _lastAutoCount = messages.length;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _autoTranslateIncoming());
+    }
+
     if (messages.length != _lastCount) {
       final jump = _lastCount < 0 || messages.length > _lastCount;
       _lastCount = messages.length;
@@ -484,6 +646,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
             onSelected: (value) {
               if (value == 'mute') {
                 _state.setMuted(widget.chatId, !(chat?.muted ?? false));
+              } else if (value == 'autotranslate') {
+                _toggleAutoTranslate();
               } else if (value == 'archive') {
                 _state.setArchived(widget.chatId, true);
                 Navigator.of(context).maybePop();
@@ -493,6 +657,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
               PopupMenuItem(
                 value: 'mute',
                 child: Text(chat?.muted == true ? 'إلغاء كتم المحادثة' : 'كتم المحادثة'),
+              ),
+              PopupMenuItem(
+                value: 'autotranslate',
+                child: Row(
+                  children: [
+                    Icon(
+                      _settings?.autoTranslate == true ? Icons.check_circle_rounded : Icons.translate_rounded,
+                      size: 18,
+                      color: YoviaColors.goldSoft,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(_settings?.autoTranslate == true ? 'إيقاف الترجمة التلقائية' : 'ترجمة تلقائية للمحادثة'),
+                  ],
+                ),
               ),
               const PopupMenuItem(value: 'archive', child: Text('أرشفة المحادثة')),
             ],
@@ -534,6 +712,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             showSender: (chat?.isGroup ?? false) && message.senderId != me?.id,
                             translation: _translations[message.id],
                             translating: _translating.contains(message.id),
+                            autoSent: state.autoSent.contains(message.id),
                             onLongPress: () => _openMessageMenu(message),
                           ),
                         ],
@@ -693,6 +872,7 @@ class _Bubble extends StatelessWidget {
     required this.onLongPress,
     this.translation,
     this.translating = false,
+    this.autoSent = false,
   });
 
   final Message message;
@@ -701,6 +881,7 @@ class _Bubble extends StatelessWidget {
   final VoidCallback onLongPress;
   final String? translation;
   final bool translating;
+  final bool autoSent;
 
   @override
   Widget build(BuildContext context) {
@@ -813,6 +994,14 @@ class _Bubble extends StatelessWidget {
                     const SizedBox(width: 4),
                     _Ticks(state: message.state, read: message.read, delivered: message.delivered),
                   ],
+                  if (autoSent)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 6),
+                      child: Text(
+                        'رد تلقائي من يوفيا',
+                        style: TextStyle(fontSize: 9.5, color: YoviaColors.goldSoft),
+                      ),
+                    ),
                 ],
               ),
             ],

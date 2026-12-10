@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'chat_settings.dart';
 import 'models.dart';
 import 'notify.dart';
+import 'safety.dart';
 import 'store.dart';
+import 'yovia_ai.dart';
 
 /// The single source of truth the screens listen to: session, chat list,
 /// per-chat messages, connection state and the offline outbox.
@@ -14,6 +17,16 @@ class AppState extends ChangeNotifier {
 
   final Store store;
   late YoviaApi api;
+
+  /// One place that talks to the model, for every feature in the app.
+  final YoviaAi ai = YoviaAi();
+  late final ChatAiSettingsStore aiSettings;
+
+  final Map<String, ChatAiSettings> _chatSettings = {};
+  final Map<String, DateTime> _lastAutoReply = {};
+  final Set<String> autoSent = {};
+  bool notifyEnabled = true;
+  DateTime? awayUntil;
 
   User? me;
   String? token;
@@ -47,6 +60,12 @@ class AppState extends ChangeNotifier {
 
   Future<void> boot() async {
     api = YoviaApi(base: store.base.isEmpty ? null : store.base);
+    aiSettings = ChatAiSettingsStore(store.prefs);
+    notifyEnabled = store.notifyEnabled;
+    awayUntil = store.awayUntil;
+    autoSent
+      ..clear()
+      ..addAll(store.autoSentIds);
     token = store.token;
     me = store.me;
     _messages.clear();
@@ -200,7 +219,7 @@ class AppState extends ChangeNotifier {
       _setOnline(true);
 
       final incoming = merged.where((m) => !known.contains(m.id) && m.senderId != me?.id).toList();
-      if (incoming.isNotEmpty && openChatId != chatId && _notifyReady) {
+      if (incoming.isNotEmpty && openChatId != chatId && _notifyReady && notifyEnabled) {
         final chat = chatById(chatId);
         final last = incoming.last;
         Notify.show(
@@ -208,6 +227,9 @@ class AppState extends ChangeNotifier {
           last.body.isNotEmpty ? last.body : (last.imageUrl != null ? 'صورة' : 'رسالة جديدة'),
           payload: chatId,
         );
+      }
+      if (incoming.isNotEmpty) {
+        unawaited(_maybeAutoReply(chatId, incoming));
       }
       if (openChatId == chatId) {
         unawaited(markRead(chatId));
@@ -346,6 +368,70 @@ class AppState extends ChangeNotifier {
       _messages[chatId] = list;
     }
     notifyListeners();
+  }
+
+  // ---- Yovia AI state ---------------------------------------------------
+
+  Future<ChatAiSettings> settingsOf(String chatId) async {
+    final cached = _chatSettings[chatId];
+    if (cached != null) return cached;
+    final loaded = await aiSettings.of(chatId);
+    _chatSettings[chatId] = loaded;
+    return loaded;
+  }
+
+  Future<void> saveChatSettings(String chatId, ChatAiSettings settings) async {
+    _chatSettings[chatId] = settings;
+    await aiSettings.save(chatId, settings);
+    notifyListeners();
+  }
+
+  String? cachedTranslation(String messageId) => store.translationOf(messageId);
+
+  Future<void> cacheTranslation(String messageId, String text) => store.saveTranslation(messageId, text);
+
+  Future<void> setNotifyEnabled(bool value) async {
+    notifyEnabled = value;
+    await store.setNotifyEnabled(value);
+    notifyListeners();
+  }
+
+  Future<void> setAwayUntil(DateTime? until) async {
+    awayUntil = until;
+    await store.setAwayUntil(until);
+    notifyListeners();
+  }
+
+  /// While away mode is on, answer incoming 1:1 messages in his voice. Never
+  /// touches groups, the official account, or a message that looks like a lure.
+  Future<void> _maybeAutoReply(String chatId, List<Message> incoming) async {
+    final until = awayUntil;
+    if (until == null || !until.isAfter(DateTime.now())) return;
+    final chat = chatById(chatId);
+    if (chat == null || chat.isGroup || chat.isAssistant) return;
+    final last = _lastAutoReply[chatId];
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 20)) return;
+    final fresh = incoming.last;
+    final body = fresh.body.trim();
+    if (body.isEmpty) return;
+    if (Safety.riskOf(body) != null) return;
+    _lastAutoReply[chatId] = DateTime.now();
+    try {
+      final reply = await ai.awayReply(messagesOf(chatId), me: me?.displayName ?? 'أنا', peer: chat.displayName);
+      if (reply.trim().isEmpty) return;
+      final saved = await api.sendText(chatId, reply.trim());
+      if (saved == null) return;
+      _messages[chatId] = [...(_messages[chatId] ?? const <Message>[]), saved];
+      autoSent.add(saved.id);
+      await store.addAutoSentId(saved.id);
+      await store.saveMessages(chatId, [saved]);
+      unawaited(refreshChats(quiet: true));
+      notifyListeners();
+    } on ApiException {
+      // It will not retry by itself; he still sees the message.
+    } on AiException {
+      // Same: no reply is better than a wrong one.
+    }
   }
 
   // ---- outbox -----------------------------------------------------------

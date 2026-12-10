@@ -35,6 +35,70 @@ class Store {
     return store;
   }
 
+  SharedPreferences get prefs => _prefs;
+
+  // ---- small persisted flags -------------------------------------------
+
+  bool get notifyEnabled => _prefs.getBool('yovia.notify') ?? true;
+  Future<void> setNotifyEnabled(bool value) => _prefs.setBool('yovia.notify', value);
+
+  DateTime? get awayUntil {
+    final ms = _prefs.getInt('yovia.away.until');
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  Future<void> setAwayUntil(DateTime? until) async {
+    if (until == null) {
+      await _prefs.remove('yovia.away.until');
+    } else {
+      await _prefs.setInt('yovia.away.until', until.millisecondsSinceEpoch);
+    }
+  }
+
+  /// Translations already paid for, so reopening a chat costs nothing.
+  String? translationOf(String messageId) {
+    final raw = _prefs.getString('yovia.translations');
+    if (raw == null) return null;
+    try {
+      final map = jsonDecode(raw);
+      if (map is Map) return map[messageId]?.toString();
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveTranslation(String messageId, String text) async {
+    final raw = _prefs.getString('yovia.translations');
+    Map<String, dynamic> map = {};
+    try {
+      final decoded = raw == null ? null : jsonDecode(raw);
+      if (decoded is Map) map = Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    map[messageId] = text;
+    if (map.length > 400) {
+      final keys = map.keys.take(map.length - 400).toList();
+      for (final k in keys) {
+        map.remove(k);
+      }
+    }
+    await _prefs.setString('yovia.translations', jsonEncode(map));
+  }
+
+  Set<String> get autoSentIds {
+    final raw = _prefs.getString('yovia.autosent');
+    if (raw == null) return <String>{};
+    try {
+      final list = jsonDecode(raw);
+      if (list is List) return list.map((e) => e.toString()).toSet();
+    } catch (_) {}
+    return <String>{};
+  }
+
+  Future<void> addAutoSentId(String id) async {
+    final ids = autoSentIds..add(id);
+    final trimmed = ids.length > 300 ? ids.toList().sublist(ids.length - 300) : ids.toList();
+    await _prefs.setString('yovia.autosent', jsonEncode(trimmed));
+  }
+
   // ---- session ----------------------------------------------------------
 
   String? get token => _prefs.getString(_kToken);

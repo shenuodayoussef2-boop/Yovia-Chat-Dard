@@ -24,6 +24,8 @@ class ChatsScreen extends StatelessWidget {
         child: Column(
           children: [
             _Header(unreadTotal: unreadTotal),
+            if (state.awayUntil != null && state.awayUntil!.isAfter(DateTime.now()))
+              _AwayStrip(until: state.awayUntil!, onStop: () => state.setAwayUntil(null)),
             ConnectionBanner(online: state.online),
             Expanded(
               child: chats.isEmpty
@@ -268,6 +270,36 @@ class _EmptyChats extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AwayStrip extends StatelessWidget {
+  const _AwayStrip({required this.until, required this.onStop});
+
+  final DateTime until;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final clock = formatClock(until);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      color: const Color(0x14C9A14A),
+      child: Row(
+        children: [
+          const Icon(Icons.bedtime_outlined, size: 15, color: YoviaColors.gold),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'يوفيا بيرد بدالك لحد $clock',
+              style: const TextStyle(fontSize: 12.5, color: YoviaColors.goldSoft),
+            ),
+          ),
+          TextButton(onPressed: onStop, child: const Text('إيقاف')),
+        ],
       ),
     );
   }
