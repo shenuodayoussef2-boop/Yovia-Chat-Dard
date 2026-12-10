@@ -7,9 +7,11 @@ import 'package:image_picker/image_picker.dart';
 import '../app.dart';
 import '../core/app_state.dart';
 import '../core/chat_settings.dart';
+import '../core/extract.dart';
 import '../core/models.dart';
 import '../core/notify.dart';
 import '../core/safety.dart';
+import '../core/when_parse.dart';
 import '../core/yovia_ai.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -204,6 +206,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   style: TextStyle(fontSize: 12, color: YoviaColors.muted)),
               onTap: () => Navigator.of(context).pop('draft'),
             ),
+            ListTile(
+              leading: const Icon(Icons.record_voice_over_outlined, color: YoviaColors.goldSoft),
+              title: const Text('أسلوبك في الكلام', style: TextStyle(fontSize: 15.5)),
+              subtitle: Text(
+                _state.styleSampleList().isEmpty
+                    ? 'علّم يوفيا يكتب زي ما انت بتكتب'
+                    : 'متعلّم من ${_state.styleSampleList().length} رسايل كتبتها',
+                style: const TextStyle(fontSize: 12, color: YoviaColors.muted),
+              ),
+              onTap: () => Navigator.of(context).pop('style'),
+            ),
             const SizedBox(height: 8),
           ],
         ),
@@ -211,6 +224,83 @@ class _ConversationScreenState extends State<ConversationScreen> {
     );
     if (choice == 'summary') await _summarize();
     if (choice == 'draft') await _draftReply();
+    if (choice == 'style') await _teachStyle();
+  }
+
+  /// Three of his own messages are enough. They are stored on the phone and
+  /// only travel with a writing prompt once AI is on.
+  Future<void> _teachStyle() async {
+    final meId = _state.me?.id ?? '';
+    final mine = _state
+        .messagesOf(widget.chatId)
+        .where((m) => m.senderId == meId && !m.deleted && m.body.trim().length >= 4)
+        .map((m) => m.body.trim())
+        .toList();
+    final samples = _state.styleSampleList();
+    final seed = samples.isNotEmpty
+        ? samples.join('\n')
+        : (mine.length > 3 ? mine.sublist(mine.length - 3) : mine).join('\n');
+
+    final controller = TextEditingController(text: seed);
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: YoviaColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SheetHandle(),
+                const Text(
+                  'أسلوبك في الكلام',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: YoviaColors.text),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'حط ٣ رسايل انت كتبتها بنفسك، ويوفيا هيكتب زيك. بتفضل على التليفون، ومش بتتبعت غير لما تطلب رد.',
+                  style: TextStyle(fontSize: 12, color: YoviaColors.muted, height: 1.45),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: controller,
+                  minLines: 3,
+                  maxLines: 6,
+                  style: const TextStyle(fontSize: 14.5),
+                  decoration: const InputDecoration(hintText: 'رسالة في كل سطر…'),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(false),
+                      child: const Text('مسح'),
+                    ),
+                    const Spacer(),
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).pop(true),
+                      style: FilledButton.styleFrom(minimumSize: const Size(120, 46)),
+                      child: const Text('احفظ'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == null || !mounted) return;
+    await _state.saveStyleSamples(saved ? controller.text.split('\n').toList() : const []);
+    if (!mounted) return;
+    _snack(saved ? 'تمام، يوفيا بقى يكتب بأسلوبك' : 'مسحت الأمثلة');
   }
 
   Future<void> _summarize() async {
@@ -243,7 +333,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
     setState(() => _draftBusy = true);
     try {
-      final text = await _ai.draftReply(messages, myId: _state.me?.id ?? '');
+      final text = await _ai.draftReply(messages, myId: _state.me?.id ?? '', style: _state.styleSamples);
       if (!mounted) return;
       _text.text = text;
       _text.selection = TextSelection.collapsed(offset: _text.text.length);
@@ -454,7 +544,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     if (DateTime.now().difference(last.createdAt) > const Duration(hours: 12)) return;
     setState(() => _suggestBusy = true);
     try {
-      final out = await _ai.suggestReplies(messages, myId: _state.me?.id ?? '');
+      final out = await _ai.suggestReplies(messages, myId: _state.me?.id ?? '', style: _state.styleSamples);
       if (!mounted) return;
       setState(() => _suggestions = out);
     } on AiException {
@@ -622,6 +712,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
     final messages = state.messagesOf(widget.chatId);
     final me = state.me;
 
+    WhenGuess? guessOf() {
+      final meId = me?.id;
+      for (final m in messages.reversed) {
+        if (m.senderId == meId) break;
+        if (m.body.trim().isEmpty) continue;
+        final guess = reminderFrom(m.body);
+        if (guess != null) return guess;
+      }
+      return null;
+    }
+
+    final _guess = guessOf();
+    final _quickBits = _lastBits(messages, me?.id);
+
     String? risk;
     if (!(chat?.isGroup ?? false) && !(chat?.isAssistant ?? false) && !_riskDismissed) {
       for (final m in messages.reversed) {
@@ -787,6 +891,16 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     },
                   ),
           ),
+          if (_quickBits.isNotEmpty || _guess != null)
+            _QuickChips(
+              guess: _guess,
+              bits: _quickBits,
+              onRemind: () {
+                final guess = _guess;
+                if (guess != null) _remindAt(guess.at, guess.label);
+              },
+              onBit: _useBit,
+            ),
           if (risk != null)
             _RiskStrip(text: risk, onClose: () => setState(() => _riskDismissed = true)),
           if (_suggestions.isNotEmpty)
@@ -817,6 +931,32 @@ class _ConversationScreenState extends State<ConversationScreen> {
         ],
       ),
     );
+  }
+
+  List<MessageBit> _lastBits(List<Message> messages, String? meId) {
+    for (final m in messages.reversed) {
+      if (m.senderId == meId) break;
+      if (m.body.trim().isEmpty) continue;
+      return bitsOf(m.body);
+    }
+    return const [];
+  }
+
+  Future<void> _remindAt(DateTime at, String label) async {
+    await Notify.askPermission();
+    final ok = await Notify.scheduleAt(at, title: 'تذكير من يوفيا · $_peerName', body: label);
+    if (!mounted) return;
+    _snack(ok ? 'هفكرك $label' : 'مش قادر أحدد التذكير، اتأكد إن إشعارات يوفيا شغالة');
+  }
+
+  Future<void> _useBit(MessageBit bit) async {
+    await Clipboard.setData(ClipboardData(text: bit.value));
+    if (!mounted) return;
+    _snack(switch (bit.kind) {
+      BitKind.phone => 'الرقم اتنسخ، تقدر تعمل بيه مكالمة',
+      BitKind.amount => 'المبلغ اتنسخ',
+      BitKind.address => 'العنوان اتنسخ',
+    });
   }
 
   String _subtitle(AppState state, ChatItem? chat) {
@@ -1373,6 +1513,86 @@ class _RiskStrip extends StatelessWidget {
             icon: const Icon(Icons.close_rounded, size: 15, color: YoviaColors.muted),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QuickChips extends StatelessWidget {
+  const _QuickChips({required this.guess, required this.bits, required this.onRemind, required this.onBit});
+
+  final WhenGuess? guess;
+  final List<MessageBit> bits;
+  final VoidCallback onRemind;
+  final ValueChanged<MessageBit> onBit;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            if (guess != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: _Chip(
+                  icon: Icons.alarm_add_rounded,
+                  label: 'فكّرني ${guess!.label}',
+                  onTap: onRemind,
+                  accent: true,
+                ),
+              ),
+            for (final bit in bits)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: _Chip(
+                  icon: switch (bit.kind) {
+                    BitKind.phone => Icons.phone_outlined,
+                    BitKind.amount => Icons.payments_outlined,
+                    BitKind.address => Icons.place_outlined,
+                  },
+                  label: bit.label,
+                  onTap: () => onBit(bit),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.icon, required this.label, required this.onTap, this.accent = false});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(13),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: accent ? const Color(0x1FC9A14A) : YoviaColors.surface2,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: accent ? const Color(0x55C9A14A) : YoviaColors.hair),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: accent ? YoviaColors.gold : YoviaColors.goldSoft),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 12.5, color: YoviaColors.text)),
+          ],
+        ),
       ),
     );
   }

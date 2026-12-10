@@ -82,23 +82,31 @@ class YoviaAi {
 
   /// One short reply in his own voice, ready to edit before sending.
   /// Sends the last 20 message bodies of this one chat. No names, no numbers.
-  Future<String> draftReply(List<Message> messages, {required String myId}) async {
+  Future<String> draftReply(List<Message> messages, {required String myId, String style = ''}) async {
     final transcript = _transcript(messages, myId: myId, limit: 20);
     return _ask(
       'إنت بتكتب بدل صاحب الحساب في محادثة على يوفيا شات. اقرا آخر الرسايل واكتب رد واحد قصير بالمصري، '
       'بنفس أسلوبه في الرسايل اللي كتبها هو. رجّع نص الرد بس، من غير أي شرح ولا علامات تنصيص ولا اسم.\n\n'
-      'المحادثة:\n$transcript',
+      'المحادثة:\n$transcript${_styleBlock(style)}',
     );
   }
 
+  /// The samples he chose to teach Yovia his voice. They only travel with a
+  /// writing prompt, and only once AI is on.
+  String _styleBlock(String style) {
+    final samples = style.trim();
+    if (samples.isEmpty) return '';
+    return '\n\nدي رسايل كتبها هو بنفسه، قلّد أسلوبها ولهجتها:\n$samples';
+  }
+
   /// Two or three short replies he could send right now, in his own voice.
-  Future<List<String>> suggestReplies(List<Message> messages, {required String myId}) async {
+  Future<List<String>> suggestReplies(List<Message> messages, {required String myId, String style = ''}) async {
     final transcript = _transcript(messages, myId: myId, limit: 12);
     final reply = await _ask(
       'اقترح ٣ ردود قصيرة جدًا بالمصري يقدر صاحب الحساب يبعتها دلوقتي في المحادثة دي، '
       'كل رد مختلف عن التاني في المعنى (واحد موافق، واحد بيسأل، واحد بيحدد حاجة). '
       'كل رد في سطر لوحده، أقل من ١٠ كلمات، من غير ترقيم ولا شرح ولا علامات تنصيص.\n\n'
-      'المحادثة:\n$transcript',
+      'المحادثة:\n$transcript${_styleBlock(style)}',
     );
     final out = <String>[];
     for (final raw in reply.split('\n')) {

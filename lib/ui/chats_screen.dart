@@ -81,17 +81,30 @@ class ChatsScreen extends StatelessWidget {
   List<Widget> _buildRows(List<ChatItem> chats, AppState state) {
     final groups = state.chatGroups;
     final rows = <Widget>[];
-    if (groups.isEmpty) {
-      for (var i = 0; i < chats.length; i++) {
+
+    // Whoever is waiting on an answer floats to the top, worked out on the phone.
+    final waiting = chats.where(state.waitingOnMe).take(4).toList();
+    if (waiting.isNotEmpty) {
+      rows.add(const _SectionHeader('مستني ردك'));
+      for (var i = 0; i < waiting.length; i++) {
         if (i > 0) rows.add(const _RowDivider());
-        rows.add(_ChatTile(chat: chats[i]));
+        rows.add(_ChatTile(chat: waiting[i]));
+      }
+    }
+    final waitingIds = waiting.map((c) => c.id).toSet();
+    final rest = chats.where((c) => !waitingIds.contains(c.id)).toList();
+
+    if (groups.isEmpty) {
+      for (var i = 0; i < rest.length; i++) {
+        if (i > 0) rows.add(const _RowDivider());
+        rows.add(_ChatTile(chat: rest[i]));
       }
       return rows;
     }
 
     final used = <String>{};
     for (final section in _sections) {
-      final members = chats.where((c) => (groups[c.id] ?? 'تاني') == section).toList();
+      final members = rest.where((c) => (groups[c.id] ?? 'تاني') == section).toList();
       if (members.isEmpty) continue;
       rows.add(_SectionHeader(section));
       for (var i = 0; i < members.length; i++) {
@@ -100,12 +113,12 @@ class ChatsScreen extends StatelessWidget {
         used.add(members[i].id);
       }
     }
-    final rest = chats.where((c) => !used.contains(c.id)).toList();
-    if (rest.isNotEmpty) {
+    final left = rest.where((c) => !used.contains(c.id)).toList();
+    if (left.isNotEmpty) {
       rows.add(const _SectionHeader('تاني'));
-      for (var i = 0; i < rest.length; i++) {
+      for (var i = 0; i < left.length; i++) {
         if (i > 0) rows.add(const _RowDivider());
-        rows.add(_ChatTile(chat: rest[i]));
+        rows.add(_ChatTile(chat: left[i]));
       }
     }
     return rows;

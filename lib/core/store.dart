@@ -47,6 +47,10 @@ class Store {
   Future<void> setAiAuto(bool value) => _prefs.setBool('yovia.ai.auto', value);
 
   bool get aiNoticeSeen => _prefs.getBool('yovia.ai.notice') ?? false;
+
+  /// His own messages, kept on the phone, used only to match his voice.
+  String get styleSamples => _prefs.getString('yovia.style') ?? '';
+  Future<void> setStyleSamples(String samples) => _prefs.setString('yovia.style', samples);
   Future<void> setAiNoticeSeen() => _prefs.setBool('yovia.ai.notice', true);
   Future<void> setNotifyEnabled(bool value) => _prefs.setBool('yovia.notify', value);
 

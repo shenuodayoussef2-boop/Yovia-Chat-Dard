@@ -32,6 +32,7 @@ class AppState extends ChangeNotifier {
 
   String? digest;
   bool digestHidden = false;
+  String styleSamples = '';
   Map<String, String> chatGroups = {};
 
   User? me;
@@ -70,6 +71,7 @@ class AppState extends ChangeNotifier {
     notifyEnabled = store.notifyEnabled;
     aiAuto = store.aiAuto;
     aiNoticeSeen = store.aiNoticeSeen;
+    styleSamples = store.styleSamples;
     awayUntil = store.awayUntil;
     autoSent
       ..clear()
@@ -477,6 +479,31 @@ class AppState extends ChangeNotifier {
   String? cachedTranslation(String messageId) => store.translationOf(messageId);
 
   Future<void> cacheTranslation(String messageId, String text) => store.saveTranslation(messageId, text);
+
+  /// Three of his own messages are enough; they stay on the phone until a
+  /// writing prompt needs them.
+  List<String> styleSampleList() => styleSamples
+      .split('\n')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  Future<void> saveStyleSamples(List<String> samples) async {
+    styleSamples = samples.map((e) => e.trim()).where((e) => e.isNotEmpty).take(5).join('\n');
+    await store.setStyleSamples(styleSamples);
+    notifyListeners();
+  }
+
+  /// A chat where the last word is theirs, and it has been sitting for a while.
+  bool waitingOnMe(ChatItem chat) {
+    final list = messagesOf(chat.id);
+    final last = list.isNotEmpty ? list.last : null;
+    final fromMe = last != null ? last.senderId == me?.id : chat.lastSenderId == me?.id;
+    if (fromMe) return false;
+    final at = last?.createdAt ?? chat.lastAt;
+    if (at == null) return false;
+    return DateTime.now().difference(at) > const Duration(minutes: 20);
+  }
 
   Future<void> markAiNoticeSeen() async {
     if (aiNoticeSeen) return;
