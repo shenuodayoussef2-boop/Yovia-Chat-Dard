@@ -77,27 +77,70 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
   }
 
   @override
+  Widget build(BuildContext context) => NewGroupView(
+        announcements: widget.announcements,
+        title: _title,
+        search: _search,
+        results: _results,
+        picked: _picked,
+        busy: _busy,
+        error: _error,
+        onSearch: (v) {
+          _debounce?.cancel();
+          _debounce = Timer(const Duration(milliseconds: 320), () => _run(v));
+        },
+        onToggle: (u) => setState(() => _picked.containsKey(u.id) ? _picked.remove(u.id) : _picked[u.id] = u),
+        onRemove: (u) => setState(() => _picked.remove(u.id)),
+        onCreate: _create,
+      );
+}
+
+class NewGroupView extends StatelessWidget {
+  const NewGroupView({
+    super.key,
+    required this.announcements,
+    required this.title,
+    required this.search,
+    required this.results,
+    required this.picked,
+    required this.busy,
+    required this.error,
+    required this.onSearch,
+    required this.onToggle,
+    required this.onRemove,
+    required this.onCreate,
+  });
+  final bool announcements;
+  final TextEditingController title;
+  final TextEditingController search;
+  final List<User> results;
+  final Map<String, User> picked;
+  final bool busy;
+  final String? error;
+  final ValueChanged<String> onSearch;
+  final ValueChanged<User> onToggle;
+  final ValueChanged<User> onRemove;
+  final VoidCallback onCreate;
+
+  @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.announcements ? 'جروب إعلانات' : 'جروب جديد')),
+        appBar: AppBar(title: Text(announcements ? 'جروب إعلانات' : 'جروب جديد')),
         body: Column(
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               child: Column(children: [
-                if (widget.announcements)
+                if (announcements)
                   const Padding(
                     padding: EdgeInsets.only(bottom: 10),
                     child: Text('المشرفين بس هما اللي يبعتوا هنا. باقي الأعضاء بيقرأوا.',
                         style: TextStyle(fontSize: 12.5, color: YoviaColors.goldSoft)),
                   ),
-                TextField(controller: _title, decoration: const InputDecoration(hintText: 'اسم الجروب')),
+                TextField(controller: title, decoration: const InputDecoration(hintText: 'اسم الجروب')),
                 const SizedBox(height: 10),
                 TextField(
-                  controller: _search,
-                  onChanged: (v) {
-                    _debounce?.cancel();
-                    _debounce = Timer(const Duration(milliseconds: 320), () => _run(v));
-                  },
+                  controller: search,
+                  onChanged: onSearch,
                   decoration: const InputDecoration(
                     hintText: 'ضيف أعضاء: اسم أو اسم مستخدم',
                     prefixIcon: Icon(Icons.search_rounded, color: YoviaColors.muted),
@@ -105,19 +148,19 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
                 ),
               ]),
             ),
-            if (_picked.isNotEmpty)
+            if (picked.isNotEmpty)
               SizedBox(
                 height: 44,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [
-                    for (final u in _picked.values)
+                    for (final u in picked.values)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                         child: InputChip(
                           label: Text(u.displayName),
-                          onDeleted: () => setState(() => _picked.remove(u.id)),
+                          onDeleted: () => onRemove(u),
                         ),
                       ),
                   ],
@@ -126,23 +169,23 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
             Expanded(
               child: ListView(
                 children: [
-                  for (final u in _results)
+                  for (final u in results)
                     ListTile(
-                      onTap: () => setState(() => _picked.containsKey(u.id) ? _picked.remove(u.id) : _picked[u.id] = u),
+                      onTap: () => onToggle(u),
                       leading: Avatar(label: u.displayName, url: u.avatarUrl, size: 40),
                       title: Text(u.displayName.isEmpty ? 'مستخدم يوفيا' : u.displayName),
                       trailing: Icon(
-                        _picked.containsKey(u.id) ? Icons.check_circle_rounded : Icons.circle_outlined,
-                        color: _picked.containsKey(u.id) ? YoviaColors.gold : YoviaColors.muted,
+                        picked.containsKey(u.id) ? Icons.check_circle_rounded : Icons.circle_outlined,
+                        color: picked.containsKey(u.id) ? YoviaColors.gold : YoviaColors.muted,
                       ),
                     ),
                 ],
               ),
             ),
-            if (_error != null)
+            if (error != null)
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: Text(_error!, style: const TextStyle(color: YoviaColors.danger, fontSize: 13)),
+                child: Text(error!, style: const TextStyle(color: YoviaColors.danger, fontSize: 13)),
               ),
             SafeArea(
               child: Padding(
@@ -150,8 +193,8 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: _busy ? null : _create,
-                    child: Text(_busy ? '...' : 'إنشاء الجروب'),
+                    onPressed: busy ? null : onCreate,
+                    child: Text(busy ? '...' : 'إنشاء الجروب'),
                   ),
                 ),
               ),

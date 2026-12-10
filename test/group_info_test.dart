@@ -8,6 +8,7 @@ import 'package:yovia_chat/core/models.dart';
 import 'package:yovia_chat/ui/conversation_screen.dart';
 import 'package:yovia_chat/ui/group_info_screen.dart';
 import 'package:yovia_chat/ui/new_chat_screen.dart';
+import 'package:yovia_chat/ui/new_group_screen.dart';
 import 'package:yovia_chat/ui/theme.dart';
 
 Future<void> shot(WidgetTester t, Widget w, String name, {Size size = const Size(360, 640)}) async {
@@ -43,6 +44,28 @@ void main() {
     expect(i.members.last.historyHidden, true);
     expect(GroupInfo.fromJson({'conversation': {}, 'is_admin': true, 'members': []}).closedForMe, false);
     expect(GroupInfo.fromJson({'conversation': {'only_admins_post': true}, 'is_admin': true, 'members': []}).closedForMe, false);
+  });
+
+  testWidgets('create form', (t) async {
+    for (final f in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      final l = FontLoader('PlexArabic')
+        ..addFont(Future.value(ByteData.sublistView(File('assets/fonts/IBMPlexSansArabic-$f.ttf').readAsBytesSync())));
+      await l.load();
+    }
+    const a = User(id: 'a', displayName: 'منى (تجريبي)');
+    const b = User(id: 'b', displayName: 'كريم (تجريبي)');
+    const c = User(id: 'c', displayName: 'ليلى (تجريبي)');
+    Widget form(bool ann, String? err) => NewGroupView(
+        announcements: ann,
+        title: TextEditingController(text: ann ? 'إعلانات العيلة' : 'شلة الشغل'),
+        search: TextEditingController(),
+        results: const [a, b, c],
+        picked: {'a': a, 'c': c},
+        busy: false,
+        error: err,
+        onSearch: (_) {}, onToggle: (_) {}, onRemove: (_) {}, onCreate: () {});
+    await shot(t, form(false, null), 'form-normal');
+    await shot(t, form(true, 'اختار عضو واحد على الأقل.'), 'form-announce');
   });
 
   testWidgets('render', (t) async {
