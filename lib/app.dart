@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/app_state.dart';
 import 'ui/chats_screen.dart';
@@ -67,6 +68,15 @@ class _YoviaAppState extends State<YoviaApp> with WidgetsBindingObserver {
         title: 'يوفيا شات',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
+        // The whole app is Arabic: date and time pickers, dialogs and the
+        // Material strings follow it, and the layout direction is set once.
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
         builder: (context, child) => Directionality(
           textDirection: TextDirection.rtl,
           child: child ?? const SizedBox.shrink(),
