@@ -136,6 +136,25 @@ class Store {
   Future<void> clearSession() async {
     await _prefs.remove(_kToken);
     await _prefs.remove(_kMe);
+    await clearCaches();
+  }
+
+  /// Chats and messages belong to one account's view of its groups. They are
+  /// wiped on logout and when a different account signs in, so history can
+  /// never carry over from one account or membership to another.
+  Future<void> clearCaches() async {
+    final db = _db;
+    if (db == null) return;
+    await db.delete('messages');
+    await db.delete('chats');
+    await db.delete('outbox');
+  }
+
+  Future<void> clearChatCache(String chatId) async {
+    final db = _db;
+    if (db == null) return;
+    await db.delete('messages', where: 'chat_id = ?', whereArgs: [chatId]);
+    await db.delete('chats', where: 'id = ?', whereArgs: [chatId]);
   }
 
   // ---- chat cache -------------------------------------------------------

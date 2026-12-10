@@ -239,10 +239,11 @@ class YoviaApi {
     return (res['conversation_id'] ?? '').toString();
   }
 
-  Future<String> createGroup(String title, List<String> memberIds) async {
+  Future<String> createGroup(String title, List<String> memberIds, {bool onlyAdminsPost = false}) async {
     final res = await _json('POST', '/api/chats/group', body: {
       'title': title,
       'member_ids': memberIds,
+      if (onlyAdminsPost) 'only_admins_post': true,
     });
     return (res['conversation_id'] ?? '').toString();
   }
@@ -268,6 +269,26 @@ class YoviaApi {
     final res = await _json('POST', '/api/invites/$code/join');
     return (res['conversation_id'] ?? '').toString();
   }
+
+  Future<GroupInfo> groupInfo(String chatId) async =>
+      GroupInfo.fromJson(await _json('GET', '/api/chats/$chatId'));
+
+  Future<bool> setOnlyAdminsPost(String chatId, bool value) async {
+    final res = await _json('POST', '/api/chats/$chatId/settings', body: {'only_admins_post': value});
+    return res['only_admins_post'] == true;
+  }
+
+  Future<HistoryPreview> historyPreview(String chatId, String userId) async {
+    final res = await _json('GET', '/api/chats/$chatId/history/share', query: {'user_id': userId});
+    return HistoryPreview(
+      displayName: (res['display_name'] ?? '').toString(),
+      hiddenCount: int.tryParse('${res['hidden_message_count'] ?? 0}') ?? 0,
+    );
+  }
+
+  /// Only ever called after the admin confirmed this exact person on screen.
+  Future<void> shareHistory(String chatId, String userId) =>
+      _json('POST', '/api/chats/$chatId/history/share', body: {'user_id': userId, 'confirm': true});
 
   Future<void> leaveGroup(String chatId) => _json('POST', '/api/chats/$chatId/leave');
 

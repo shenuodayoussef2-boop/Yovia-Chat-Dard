@@ -14,6 +14,7 @@ import '../core/notify.dart';
 import '../core/safety.dart';
 import '../core/when_parse.dart';
 import '../core/yovia_ai.dart';
+import 'group_info_screen.dart';
 import 'group_notice.dart';
 import 'invite_sheet.dart';
 import 'theme.dart';
@@ -76,6 +77,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
           if (cached != null) _translations[m.id] = cached;
         }
       });
+      if (_state.chatById(widget.chatId)?.isGroup ?? false) unawaited(_state.loadGroupInfo(widget.chatId));
       unawaited(_loadSuggestions());
       if (settings.autoTranslate) unawaited(_autoTranslateIncoming());
     });
@@ -870,6 +872,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 _toggleAwayReply();
               } else if (value == 'autotranslate') {
                 _toggleAutoTranslate();
+              } else if (value == 'info') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => GroupInfoScreen(chatId: widget.chatId)),
+                );
               } else if (value == 'invite') {
                 _showInvite();
               } else if (value == 'leave') {
@@ -912,6 +918,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   ],
                 ),
               ),
+              if (chat?.isGroup ?? false)
+                const PopupMenuItem(value: 'info', child: Text('معلومات الجروب')),
               if (chat?.isGroup ?? false)
                 const PopupMenuItem(value: 'invite', child: Text('رابط دعوة الجروب')),
               const PopupMenuItem(value: 'archive', child: Text('أرشفة المحادثة')),
@@ -1000,6 +1008,9 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 });
               },
             ),
+          if (state.groupInfos[widget.chatId]?.closedForMe ?? false)
+            const ClosedComposer()
+          else
           _Composer(
             controller: _text,
             replyTo: _replyTo,
@@ -1681,4 +1692,30 @@ class _Chip extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Shown instead of the input bar when only admins can post and I am not one.
+class ClosedComposer extends StatelessWidget {
+  const ClosedComposer({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          color: YoviaColors.surface,
+          border: Border(top: BorderSide(color: YoviaColors.hair)),
+        ),
+        child: const SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+            child: Text(
+              'المشرفين بس هما اللي يبعتوا هنا',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: YoviaColors.muted),
+            ),
+          ),
+        ),
+      );
 }

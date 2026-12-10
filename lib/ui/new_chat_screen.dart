@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/models.dart';
 import 'conversation_screen.dart';
+import 'new_group_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -97,6 +98,25 @@ class _NewChatScreenState extends State<NewChatScreen> {
               ),
             ),
           ),
+          ListTile(
+            onTap: () => Navigator.of(context).pushReplacement(
+              MaterialPageRoute(builder: (_) => const NewGroupScreen(announcements: false)),
+            ),
+            leading: const CircleAvatar(
+                backgroundColor: YoviaColors.surface2, child: Icon(Icons.group_add_rounded, color: YoviaColors.gold)),
+            title: const Text('جروب جديد', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text('الكل يبعت', style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
+          ),
+          ListTile(
+            onTap: () => Navigator.of(context).pushReplacement(
+              MaterialPageRoute(builder: (_) => const NewGroupScreen(announcements: true)),
+            ),
+            leading: const CircleAvatar(
+                backgroundColor: YoviaColors.surface2, child: Icon(Icons.campaign_rounded, color: YoviaColors.gold)),
+            title: const Text('جروب إعلانات', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: const Text('المشرفين بس يبعتوا', style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
+          ),
+          const Divider(height: 1, color: YoviaColors.hair),
           if (_loading) const LinearProgressIndicator(minHeight: 2, color: YoviaColors.gold),
           Expanded(
             child: _error != null

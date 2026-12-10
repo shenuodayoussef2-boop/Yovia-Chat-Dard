@@ -39,6 +39,7 @@ class AppState extends ChangeNotifier {
   String? token;
   List<ChatItem> chats = [];
   final Map<String, List<Message>> _messages = {};
+  final Map<String, GroupInfo> groupInfos = {};
   final Map<String, Peer> peers = {};
 
   bool ready = false;
@@ -154,6 +155,13 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _adopt(String newToken, User user) async {
+    if (store.me != null && store.me!.id != user.id) {
+      // A different account: nothing of the previous one stays on screen or on disk.
+      _messages.clear();
+      chats = [];
+      groupInfos.clear();
+      await store.clearCaches();
+    }
     token = newToken;
     me = user;
     api.token = newToken;
@@ -171,6 +179,7 @@ class AppState extends ChangeNotifier {
     me = null;
     chats = [];
     _messages.clear();
+    groupInfos.clear();
     peers.clear();
     openChatId = null;
     await store.clearSession();
@@ -313,6 +322,13 @@ class AppState extends ChangeNotifier {
         _setOnline(false);
         await store.enqueue(chatId, body, replyToId: replyToId);
         return null; // it will go out when the connection returns
+      }
+      if (e.code == 'admins_only_post' || (e.status == 403 && (chatById(chatId)?.isGroup ?? false))) {
+        // Closed for sending: drop the local copy, leave nothing stuck in the thread.
+        _messages[chatId] = (_messages[chatId] ?? const <Message>[]).where((m) => m.id != local.id).toList();
+        notifyListeners();
+        unawaited(loadGroupInfo(chatId));
+        return 'الجروب ده المشرفين بس هما اللي يبعتوا فيه.';
       }
       _markFailed(chatId, local.id);
       return e.message;
@@ -634,13 +650,24 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<String?> createGroup(String title, List<String> memberIds) async {
+  Future<String?> createGroup(String title, List<String> memberIds, {bool onlyAdminsPost = false}) async {
     try {
-      final id = await api.createGroup(title, memberIds);
+      final id = await api.createGroup(title, memberIds, onlyAdminsPost: onlyAdminsPost);
       await refreshChats(quiet: true);
       return id.isEmpty ? null : id;
     } on ApiException catch (e) {
       return e.message;
+    }
+  }
+
+  Future<GroupInfo?> loadGroupInfo(String chatId) async {
+    try {
+      final info = await api.groupInfo(chatId);
+      groupInfos[chatId] = info;
+      notifyListeners();
+      return info;
+    } on ApiException {
+      return groupInfos[chatId];
     }
   }
 
@@ -650,6 +677,8 @@ class AppState extends ChangeNotifier {
       await api.leaveGroup(chatId);
       chats = chats.where((c) => c.id != chatId).toList();
       _messages.remove(chatId);
+      groupInfos.remove(chatId);
+      await store.clearChatCache(chatId);
       notifyListeners();
       unawaited(refreshChats(quiet: true));
       return null;

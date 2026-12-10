@@ -339,3 +339,51 @@ DateTime? _date(dynamic v) {
   if (s.isEmpty) return null;
   return DateTime.tryParse(s)?.toLocal();
 }
+
+
+class GroupMember {
+  const GroupMember({
+    required this.userId,
+    required this.displayName,
+    required this.isAdmin,
+    this.historyHidden = false,
+  });
+  final String userId;
+  final String displayName;
+  final bool isAdmin;
+  final bool historyHidden;
+
+  factory GroupMember.fromJson(Map<String, dynamic> j) => GroupMember(
+        userId: (j['user_id'] ?? j['id'] ?? '').toString(),
+        displayName: (j['display_name'] ?? j['username'] ?? '').toString(),
+        isAdmin: j['is_admin'] == true || j['role'] == 'admin',
+        historyHidden: j['history_hidden'] == true,
+      );
+}
+
+/// Group settings and members as the server reports them for the caller.
+class GroupInfo {
+  const GroupInfo({required this.onlyAdminsPost, required this.isAdmin, required this.members});
+  final bool onlyAdminsPost;
+  final bool isAdmin;
+  final List<GroupMember> members;
+
+  /// Posting is closed for this person.
+  bool get closedForMe => onlyAdminsPost && !isAdmin;
+
+  factory GroupInfo.fromJson(Map<String, dynamic> j) {
+    final conv = j['conversation'] is Map ? Map<String, dynamic>.from(j['conversation'] as Map) : j;
+    final list = (j['members'] as List?) ?? (conv['members'] as List?) ?? const [];
+    return GroupInfo(
+      onlyAdminsPost: conv['only_admins_post'] == true || j['only_admins_post'] == true,
+      isAdmin: j['is_admin'] == true || conv['is_admin'] == true,
+      members: list.map((e) => GroupMember.fromJson(Map<String, dynamic>.from(e as Map))).toList(),
+    );
+  }
+}
+
+class HistoryPreview {
+  const HistoryPreview({required this.displayName, required this.hiddenCount});
+  final String displayName;
+  final int hiddenCount;
+}
