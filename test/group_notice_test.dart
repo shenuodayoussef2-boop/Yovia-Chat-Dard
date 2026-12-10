@@ -14,7 +14,7 @@ void main() {
     expect(groupNoticeText(GroupNoticeKind.left, ' '), 'عضو غادر المجموعة');
   });
   test('invite code parsing', () {
-    const c = 'AbCdEfGhIjKlMnOpQrStUv';
+    const c = '0123456789abcdef01234567';
     expect(inviteCodeFrom('https://yoviachat.vercel.app/#/join/$c'), c);
     expect(inviteCodeFrom('  yoviachat.vercel.app/#/join/$c '), c);
     expect(inviteCodeFrom(c), c);

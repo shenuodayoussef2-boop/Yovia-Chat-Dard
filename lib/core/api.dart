@@ -317,6 +317,6 @@ String? inviteCodeFrom(String input) {
   if (t.isEmpty) return null;
   final m = RegExp(r'/join/([A-Za-z0-9_\-]{16,64})').firstMatch(t);
   if (m != null) return m.group(1);
-  if (RegExp(r'^[A-Za-z0-9_\-]{22}$').hasMatch(t)) return t;
+  if (RegExp(r'^[0-9a-f]{24}$').hasMatch(t)) return t;
   return null;
 }
