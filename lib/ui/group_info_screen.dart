@@ -6,6 +6,10 @@ import '../core/models.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
+/// The server endpoints for sharing old messages are not live yet. Keep the
+/// control out of released builds until they are deployed and verified.
+const bool kHistoryShareEnabled = false;
+
 /// Members with roles, the "only admins post" setting, and the admin-only,
 /// one-person-at-a-time "send old messages" action.
 class GroupInfoScreen extends StatefulWidget {
@@ -115,7 +119,7 @@ class GroupInfoView extends StatelessWidget {
           leading: Avatar(label: m.displayName, url: null, size: 40),
           title: Text(m.userId == myId ? '${m.displayName} (انت)' : m.displayName),
           subtitle: m.isAdmin ? const Text('مشرف', style: TextStyle(color: YoviaColors.goldSoft, fontSize: 12)) : null,
-          trailing: info.isAdmin && m.historyHidden && m.userId != myId
+          trailing: kHistoryShareEnabled && info.isAdmin && m.historyHidden && m.userId != myId
               ? TextButton(onPressed: () => onShare(m), child: const Text('ابعت الرسائل القديمة'))
               : null,
         );

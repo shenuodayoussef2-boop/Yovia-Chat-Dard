@@ -98,23 +98,13 @@ class _NewChatScreenState extends State<NewChatScreen> {
               ),
             ),
           ),
-          ListTile(
-            onTap: () => Navigator.of(context).pushReplacement(
+          GroupChoices(
+            onNormal: () => Navigator.of(context).pushReplacement(
               MaterialPageRoute(builder: (_) => const NewGroupScreen(announcements: false)),
             ),
-            leading: const CircleAvatar(
-                backgroundColor: YoviaColors.surface2, child: Icon(Icons.group_add_rounded, color: YoviaColors.gold)),
-            title: const Text('جروب جديد', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('الكل يبعت', style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
-          ),
-          ListTile(
-            onTap: () => Navigator.of(context).pushReplacement(
+            onAnnouncements: () => Navigator.of(context).pushReplacement(
               MaterialPageRoute(builder: (_) => const NewGroupScreen(announcements: true)),
             ),
-            leading: const CircleAvatar(
-                backgroundColor: YoviaColors.surface2, child: Icon(Icons.campaign_rounded, color: YoviaColors.gold)),
-            title: const Text('جروب إعلانات', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('المشرفين بس يبعتوا', style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
           ),
           const Divider(height: 1, color: YoviaColors.hair),
           if (_loading) const LinearProgressIndicator(minHeight: 2, color: YoviaColors.gold),
@@ -166,4 +156,30 @@ class _NewChatScreenState extends State<NewChatScreen> {
       ),
     );
   }
+}
+
+
+/// The two ways to start a group, shown at the top of New chat.
+class GroupChoices extends StatelessWidget {
+  const GroupChoices({super.key, required this.onNormal, required this.onAnnouncements});
+  final VoidCallback onNormal;
+  final VoidCallback onAnnouncements;
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        ListTile(
+          onTap: onNormal,
+          leading: const CircleAvatar(
+              backgroundColor: YoviaColors.surface2, child: Icon(Icons.group_add_rounded, color: YoviaColors.gold)),
+          title: const Text('جروب جديد', style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: const Text('الكل يبعت', style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
+        ),
+        ListTile(
+          onTap: onAnnouncements,
+          leading: const CircleAvatar(
+              backgroundColor: YoviaColors.surface2, child: Icon(Icons.campaign_rounded, color: YoviaColors.gold)),
+          title: const Text('جروب إعلانات', style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: const Text('المشرفين بس يبعتوا', style: TextStyle(fontSize: 12.5, color: YoviaColors.muted)),
+        ),
+      ]);
 }

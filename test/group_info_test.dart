@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yovia_chat/core/models.dart';
 import 'package:yovia_chat/ui/conversation_screen.dart';
 import 'package:yovia_chat/ui/group_info_screen.dart';
+import 'package:yovia_chat/ui/new_chat_screen.dart';
 import 'package:yovia_chat/ui/theme.dart';
 
 Future<void> shot(WidgetTester t, Widget w, String name, {Size size = const Size(360, 640)}) async {
@@ -63,6 +64,6 @@ void main() {
     await shot(t, view(true), 'info-admin');
     await shot(t, view(false), 'info-member');
     await shot(t, const Scaffold(body: Align(alignment: Alignment.bottomCenter, child: ClosedComposer())), 'closed-composer', size: const Size(360, 200));
-    final ims = ['info-admin', 'info-member', 'closed-composer'];
+    await shot(t, Scaffold(appBar: AppBar(title: const Text('محادثة جديدة')), body: Column(children: [GroupChoices(onNormal: () {}, onAnnouncements: () {})])), 'create-choices');
   });
 }
